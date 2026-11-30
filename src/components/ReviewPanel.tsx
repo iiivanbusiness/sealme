@@ -30,6 +30,7 @@ type ReviewState = {
   contractSentAt: Date | null;
   contractSignedAt: Date | null;
   steps: ReviewStepItem[];
+  pendingSigners?: string[];
 };
 
 // Faster while someone is actively reviewing, slower otherwise; stops once the
@@ -70,14 +71,20 @@ type TimelineRow = {
 
 // The full contract journey as one fixed-shape line — drafted, through
 // however many human review steps are actually configured (zero or more),
-// to sent-to-client, to signed. A single-reviewer contract used to render
-// as one lone row with nothing to connect a line to, which is exactly what
-// read as "nothing visually changes" even though the row's own content was
-// updating correctly. Always including the "Contract drafted" and
-// "sent/signed" ends means there's always at least one connecting line on
-// screen, and it visibly grows as the deal moves — the same shape as the
-// reference ClickUp timeline, not just a single status label.
-function buildTimeline(params: {
+// to the client. A single-reviewer contract used to render as one lone row
+// with nothing to connect a line to, which is exactly what read as "nothing
+// visually changes" even though the row's own content was updating
+// correctly. Always including the "Contract drafted" and client ends means
+// there's always at least one connecting line on screen, and it visibly
+// grows as the deal moves, the same shape as the reference ClickUp
+// timeline, not just a single status label.
+//
+// The client is one row that changes state (up next, awaiting signature,
+// signed), not a "sent" row and a "signed" row: both carried the client's
+// name, so the same person showed up twice, once waiting and once up next.
+// Once the client signed, our counter-signers still to sign (pendingSigners,
+// in signing order) follow, each once.
+export function buildTimeline(params: {
   steps: ReviewStepItem[];
   contractStatus: string;
   dealStatus: string;
@@ -85,6 +92,7 @@ function buildTimeline(params: {
   contractSentAt: Date | null;
   contractSignedAt: Date | null;
   clientName: string;
+  pendingSigners?: string[];
 }): { rows: TimelineRow[]; activeStep: ReviewStepItem | null; mostRecentDecided: ReviewStepItem | null } {
   const sorted = [...params.steps].sort((a, b) => a.order - b.order);
   const activeStep = sorted.find((s) => s.status === "pending") ?? null;
@@ -107,40 +115,70 @@ function buildTimeline(params: {
     });
   }
 
+  const status = params.contractStatus;
+  const isSigned = params.dealStatus === "signed" || status === "signed";
   const hasBeenSent =
-    params.contractStatus === "sent" ||
-    params.contractStatus === "partially_signed" ||
-    params.contractStatus === "signed" ||
-    params.contractStatus === "not_signed" ||
-    params.dealStatus === "sent" ||
-    params.dealStatus === "signed";
-  const isSigned = params.dealStatus === "signed";
-  // The rep marked it not signed: nobody is waiting on the client anymore.
-  const notSigned = params.contractStatus === "not_signed";
+    isSigned ||
+    status === "sent" ||
+    status === "partially_signed" ||
+    status === "not_signed" ||
+    status === "expired" ||
+    params.dealStatus === "sent";
+  const sentAt = params.contractSentAt;
+  const signedAt = params.contractSignedAt ?? sentAt;
+  const client = { id: "client", title: params.clientName };
 
-  const sentKind: TimelineRow["kind"] = !hasBeenSent ? "upcoming" : isSigned || notSigned ? "done" : "active";
-  rows.push({
-    id: "sent",
-    kind: sentKind,
-    title: params.clientName,
-    subtitle: notSigned ? "not signed" : sentKind === "upcoming" ? "up next" : sentKind === "active" ? "awaiting signature" : "sent",
-    time: hasBeenSent ? params.contractSentAt : null,
-    failed: notSigned,
-  });
-
-  rows.push({
-    id: "signed",
-    kind: isSigned ? "done" : "upcoming",
-    title: params.clientName,
-    subtitle: isSigned ? "signed" : "up next",
-    time: isSigned ? params.contractSignedAt : null,
-  });
+  if (isSigned) {
+    rows.push({ ...client, kind: "done", subtitle: "signed", time: signedAt });
+  } else if (status === "partially_signed") {
+    // The client has signed; our counter-signers sign after them, one at a
+    // time, so the first is the one it waits on. Without their names yet,
+    // the row says what's left instead of who.
+    rows.push({ ...client, kind: "done", subtitle: "signed", time: signedAt });
+    const signers = [...new Set(params.pendingSigners ?? [])];
+    if (signers.length === 0) rows.push({ id: "countersign", kind: "active", title: "Counter-signature", subtitle: "waiting", time: signedAt });
+    signers.forEach((name, i) =>
+      rows.push({ id: `countersign:${name}`, kind: i === 0 ? "active" : "upcoming", title: name, subtitle: i === 0 ? "awaiting signature" : "up next", time: i === 0 ? signedAt : null })
+    );
+  } else if (status === "not_signed") {
+    // The rep marked it not signed: nobody is waiting on the client anymore.
+    rows.push({ ...client, kind: "done", subtitle: "not signed", time: sentAt, failed: true });
+  } else if (status === "expired") {
+    rows.push({ ...client, kind: "done", subtitle: "sign link expired", time: sentAt, failed: true });
+  } else if (hasBeenSent) {
+    rows.push({ ...client, kind: "active", subtitle: "awaiting signature", time: sentAt });
+  } else {
+    rows.push({ ...client, kind: "upcoming", subtitle: "up next", time: null });
+  }
 
   return { rows, activeStep, mostRecentDecided };
 }
 
+// The client row keeps one id through every state, so its subtitle is part
+// of the snapshot: going from "awaiting signature" to "not signed" or
+// "sign link expired" flashes it even though both read as done.
 function rowSnapshotKey(row: TimelineRow): string {
-  return row.step ? `${row.step.status}|${row.step.assigneeId}` : row.kind;
+  return row.step ? `${row.step.status}|${row.step.assigneeId}` : `${row.kind}|${row.subtitle}`;
+}
+
+// The chip at the top of the panel: where the contract is, in a few words.
+export function reviewPhase(params: {
+  contractStatus: string;
+  dealStatus: string;
+  activeStep: ReviewStepItem | null;
+  mostRecentDecided: ReviewStepItem | null;
+}): { label: string; chip: string } {
+  const { contractStatus, dealStatus, activeStep, mostRecentDecided } = params;
+  if (dealStatus === "signed" || contractStatus === "signed") return { label: "Signed", chip: "chip-success" };
+  if (contractStatus === "partially_signed") return { label: "Partly signed", chip: "chip-active" };
+  if (contractStatus === "sent") return { label: "Sent to client", chip: "chip-success" };
+  if (contractStatus === "expired") return { label: "Sign link expired", chip: "chip-neutral" };
+  if (contractStatus === "not_signed") return { label: "Not signed", chip: "chip-danger" };
+  if (activeStep) return { label: `With ${activeStep.assigneeName}`, chip: "chip-active" };
+  // Changes can come from a reviewer or from the client on the sign page,
+  // which leaves no rejected step behind.
+  if (contractStatus === "changes_requested" || mostRecentDecided?.status === "rejected") return { label: "Changes requested", chip: "chip-warn" };
+  return { label: "Not sent for review", chip: "chip-neutral" };
 }
 
 function SendIcon() {
@@ -179,7 +217,7 @@ function CheckIcon() {
 // The timeline itself is the confirmation: there's no separate "sent!"
 // takeover card. Every mutation (ours or, via polling, a teammate's on
 // their own device) flows through the same refresh() -> applyState() path,
-// which diffs the incoming rows (drafted / each reviewer / sent / signed)
+// which diffs the incoming rows (drafted / each reviewer / the client)
 // against what was last shown and marks whichever ones are new or changed
 // so they animate in place — so the tracking line is always on screen and
 // always current, instead of being hidden behind a modal moment you could
@@ -193,6 +231,7 @@ export default function ReviewPanel({
   initialContractSentAt,
   initialContractSignedAt,
   initialSteps,
+  initialPendingSigners = [],
   teammates,
   currentUserId,
   currentUserEmail,
@@ -218,6 +257,8 @@ export default function ReviewPanel({
   initialContractSentAt: Date | null;
   initialContractSignedAt: Date | null;
   initialSteps: ReviewStepItem[];
+  // Our counter-signers still to sign, by name in signing order.
+  initialPendingSigners?: string[];
   teammates: TeammateOption[];
   currentUserId: string;
   currentUserEmail: string;
@@ -252,6 +293,7 @@ export default function ReviewPanel({
   const [contractSentAt, setContractSentAt] = useState(initialContractSentAt);
   const [contractSignedAt, setContractSignedAt] = useState(initialContractSignedAt);
   const [steps, setSteps] = useState(initialSteps);
+  const [pendingSigners, setPendingSigners] = useState(initialPendingSigners);
   const [newRowIds, setNewRowIds] = useState<Set<string>>(new Set());
   const [changedRowIds, setChangedRowIds] = useState<Set<string>>(new Set());
   const [justSent, setJustSent] = useState(false);
@@ -264,13 +306,14 @@ export default function ReviewPanel({
     contractSentAt: initialContractSentAt,
     contractSignedAt: initialContractSignedAt,
     clientName,
+    pendingSigners: initialPendingSigners,
   });
   // Keyed on the same snapshot every row is diffed against — a reassignment
   // to a different person (the manual "Send to" override) doesn't change a
   // step's status, so keying on status alone would let a genuine
   // reassignment slip by with no row flash at all, same as the "nothing
-  // happened" bug this fixes. Synthetic rows (drafted/sent/signed) key on
-  // their own kind, so they flash too the moment they actually progress.
+  // happened" bug this fixes. Synthetic rows (drafted, the client) key on
+  // their own kind and subtitle, so they flash too the moment they progress.
   const prevSnapshotRef = useRef<Map<string, string>>(
     new Map(initialTimeline.rows.map((r) => [r.id, rowSnapshotKey(r)]))
   );
@@ -286,6 +329,7 @@ export default function ReviewPanel({
       contractSentAt: data.contractSentAt,
       contractSignedAt: data.contractSignedAt,
       clientName,
+      pendingSigners: data.pendingSigners ?? [],
     });
 
     const nextNew = new Set<string>();
@@ -303,6 +347,7 @@ export default function ReviewPanel({
     setContractSentAt(data.contractSentAt);
     setContractSignedAt(data.contractSignedAt);
     setSteps(data.steps);
+    setPendingSigners(data.pendingSigners ?? []);
     onSync?.(data.contractStatus, data.dealStatus);
 
     if (nextNew.size > 0 || nextChanged.size > 0) {
@@ -342,6 +387,7 @@ export default function ReviewPanel({
     contractSentAt,
     contractSignedAt,
     clientName,
+    pendingSigners,
   });
 
   const actingAsDelegate = Boolean(activeStep && delegatedAssigneeIds.includes(activeStep.assigneeId));
@@ -451,30 +497,7 @@ export default function ReviewPanel({
     });
   }
 
-  const phaseLabel =
-    dealStatus === "signed"
-      ? "Signed"
-      : contractStatus === "sent"
-        ? "Sent to client"
-        : contractStatus === "expired"
-          ? "Sign link expired"
-          : contractStatus === "not_signed"
-          ? "Not signed"
-          : activeStep
-          ? `With ${activeStep.assigneeName}`
-          : mostRecentDecided?.status === "rejected"
-            ? "Changes requested"
-            : "Not sent for review";
-  const phaseChip =
-    dealStatus === "signed" || contractStatus === "sent"
-      ? "chip-success"
-      : contractStatus === "not_signed"
-        ? "chip-danger"
-        : activeStep
-        ? "chip-active"
-        : mostRecentDecided?.status === "rejected"
-          ? "chip-warn"
-          : "chip-neutral";
+  const { label: phaseLabel, chip: phaseChip } = reviewPhase({ contractStatus, dealStatus, activeStep, mostRecentDecided });
 
   return (
     <div className="card flex flex-col gap-4 p-5">

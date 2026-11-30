@@ -337,6 +337,28 @@ describe("What the Dashboard reads as out with clients", () => {
     expect(matches(ready(null, undefined), where)).toBe(false);
   });
 
+  it("asks for a name on a call written up lately, however long ago it happened", async () => {
+    await load();
+    const [unnamed] = prisma.phoneCall.findMany.mock.calls.map((c) => c[0]);
+    // 30 days back from now, by when the call was written up: an uploaded
+    // recording of an older call still needs its lead named.
+    expect(unnamed.where).toMatchObject({ status: "processed", processedAt: { gte: daysAgo(30) }, lead: { name: "New lead from a call" } });
+    expect(unnamed.where).not.toHaveProperty("startedAt");
+    expect(prisma.phoneCall.count.mock.calls[0][0].where).toBe(unnamed.where);
+  });
+
+  it("can leave Waiting on an answer out and still finds the proposals due a reminder", async () => {
+    prisma.contract.findMany.mockResolvedValueOnce([row({ id: "mine", sentAt: daysAgo(20) })]);
+    const result = await dashboardData({ workspaceId: "w1", me, tz: TZ, now: NOW, waiting: false });
+    // Only the reminders' read: none of the team's sent documents, no count past the window.
+    expect(prisma.contract.findMany).toHaveBeenCalledTimes(1);
+    expect(prisma.contract.findMany.mock.calls[0][0].where.AND[1]).toMatchObject({ sentAt: { lt: expect.any(Date) } });
+    expect(prisma.contract.count).not.toHaveBeenCalled();
+    expect(prisma.user.count).not.toHaveBeenCalled();
+    expect(result.waiting).toBeNull();
+    expect(result.needs.reminders.rows.map((r) => r.dealId)).toEqual(["d-mine"]);
+  });
+
   it("reads nothing about documents on the iPhone app", async () => {
     const result = await dashboardData({ workspaceId: "w1", me, tz: TZ, now: NOW, phone: true });
     expect(prisma.contract.findMany).not.toHaveBeenCalled();

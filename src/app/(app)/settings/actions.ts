@@ -8,10 +8,12 @@ import { auth } from "@/lib/auth";
 import { requireWorkspace } from "@/lib/workspace";
 import { requirePermission, canActOnRole, ROLE_ESCALATION_ERROR } from "@/lib/permissions";
 import { createSenderDomain, getSenderDomainStatus, removeSenderDomain } from "@/lib/sender-domain";
-import { sendTeammateInviteEmail, sendVerificationEmail } from "@/lib/email";
+import { sendPlanRequestEmail, sendTeammateInviteEmail, sendVerificationEmail } from "@/lib/email";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { logAudit } from "@/lib/audit";
 import { isValidDomain, lookupDomainVerification, newDomainVerificationToken, normalizeDomain } from "@/lib/domain-verification";
+import { mergeRequestNote, parsePlanRequest, planOf, planRequestNote } from "@/lib/plans";
+import { minutesUsedThisMonth } from "@/lib/plan-usage";
 
 // requireApproval is no longer one: nothing goes to a client without a rep's
 // click, so there's nothing for it to turn off.
@@ -280,16 +282,79 @@ export async function resendVerificationEmail() {
   }
 }
 
-export async function requestUpgrade(formData: FormData) {
-  const note = String(formData.get("note") ?? "").trim() || null;
+// Settings > Plan: a plan (Starter, Pro) or extra minutes for this month.
+// There's no card billing yet, so this only asks: the platform admins get an
+// email and turn it on by hand on /admin. One pending request per workspace,
+// so asking again goes into it (mergeRequestNote): a plan replaces the plan
+// it asks for and keeps the minutes, and the other way round. The email
+// says the whole request, the way /admin will apply it. An email that
+// doesn't go out never loses the request, which is on /admin either way. At
+// most a few emails an hour per workspace: asking more often still saves
+// the request.
+const PLAN_REQUEST_EMAILS_PER_HOUR = 5;
+// Each attempt is lost only to another ask saved in between, so this many
+// in a row runs out only under a burst; then the ask is filed on its own
+// rather than dropped.
+const PLAN_REQUEST_MERGE_ATTEMPTS = 3;
+export async function requestPlanChange(formData: FormData) {
+  const user = await requirePermission("canManageWorkspace");
   const workspace = await requireWorkspace();
+  const request = parsePlanRequest(formData.get("kind"), formData.get("minutes"));
+  // Said in the Plan section itself (?error= would open Advanced, see advanced.ts).
+  if ("error" in request) redirect(`/settings?plan_error=${encodeURIComponent(request.error)}#plan`);
 
-  const existing = await prisma.upgradeRequest.findFirst({ where: { workspaceId: workspace.id, status: "pending" } });
-  if (!existing) {
+  // Saved only while the request is still pending with the note it was
+  // merged into. If the admin applied or dismissed it in the meantime, what
+  // it asked for is done, and this starts a new request with just what was
+  // asked now. If someone else in the workspace asked at the same moment
+  // (two managers, two tabs), this merges again into what they saved
+  // instead of overwriting it.
+  let note: string | null = null;
+  for (let attempt = 0; attempt < PLAN_REQUEST_MERGE_ATTEMPTS && note === null; attempt++) {
+    const pending = await prisma.upgradeRequest.findFirst({
+      where: { workspaceId: workspace.id, status: "pending" },
+      select: { id: true, note: true },
+      orderBy: { createdAt: "desc" },
+    });
+    if (!pending) break;
+    const merged = mergeRequestNote(pending.note, request);
+    const { count } = await prisma.upgradeRequest.updateMany({
+      where: { id: pending.id, status: "pending", note: pending.note },
+      data: { note: merged },
+    });
+    if (count === 1) note = merged;
+  }
+  if (note === null) {
+    note = planRequestNote(request);
     await prisma.upgradeRequest.create({ data: { workspaceId: workspace.id, note } });
   }
 
+  try {
+    if (await checkRateLimit(`plan-request:${workspace.id}`, PLAN_REQUEST_EMAILS_PER_HOUR, 60 * 60 * 1000)) {
+      const plan = planOf(workspace);
+      // Minutes that can't be counted leave the number out, not the email.
+      const minutesUsed = await minutesUsedThisMonth(workspace.id).catch((err: unknown) => {
+        console.error("Counting minutes for a plan request failed", err);
+        return null;
+      });
+      await sendPlanRequestEmail({
+        workspaceName: workspace.name,
+        requesterName: user.name,
+        requesterEmail: user.email,
+        request: note,
+        plan: plan.name,
+        minutesUsed,
+        allowance: plan.allowance,
+        adminUrl: `${process.env.NEXT_PUBLIC_APP_URL ?? "https://app.sealme.net"}/admin`,
+      });
+    }
+  } catch (err) {
+    console.error("Plan request email failed", err);
+  }
+
   revalidatePath("/settings");
+  revalidatePath("/admin");
+  redirect("/settings?plan_requested=1#plan");
 }
 
 // Problems come back on the page's own error banner: a thrown message

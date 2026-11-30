@@ -4,8 +4,9 @@ import { prisma } from "@/lib/db";
 import { requireProspecting } from "@/lib/prospecting";
 import { leadAccess } from "@/lib/lead-visibility";
 import { consentFor, isCallTestWorkspace, recordingDecision, type ConsentRule } from "@/lib/call-consent";
-import { callAction, isTelnyxConfigured, sealmeNumber } from "@/lib/telnyx";
+import { callAction, sealmeNumber } from "@/lib/telnyx";
 import { callRep } from "@/lib/telnyx-calls";
+import { PHONE_CALLS_OFF, phoneCallsEnabled } from "@/lib/phone-calls";
 import { reportError } from "@/lib/error-report";
 
 // How long a tap on Call waits for the rep's call to reach the SealMe number.
@@ -27,10 +28,14 @@ export type CallPlan =
 // about to call, so the call that reaches the SealMe number from their
 // phone in the next few minutes is tied to this lead. When SealMe may not
 // record, the rep just calls the client.
+// With calls through SealMe off (phone-calls.ts) there's no Call button, and
+// this refuses before anything is dialed or noted.
 export async function startLeadCall(leadId: string, input: { mode?: string; templateId?: string | null } = {}): Promise<CallPlan> {
+  if (!phoneCallsEnabled()) return { kind: "error", error: PHONE_CALLS_OFF };
   const workspace = await requireProspecting();
   const access = await leadAccess();
-  // Nobody has to say what kind of call it is: SealMe tells from the call.
+  // Nobody has to pick anything: the call gets notes, and a contract only
+  // when one is asked for (mode "sales").
   const mode = input.mode === "cold" || input.mode === "sales" ? input.mode : "auto";
 
   const lead = await prisma.lead.findFirst({ where: { id: leadId, workspaceId: workspace.id, AND: [access.where] }, select: { id: true, phone: true } });
@@ -55,7 +60,7 @@ export async function startLeadCall(leadId: string, input: { mode?: string; temp
   }
 
   // The rep's number is verified: SealMe rings them, then the client.
-  if (me.phoneVerifiedAt && isTelnyxConfigured()) {
+  if (me.phoneVerifiedAt) {
     const call = await prisma.phoneCall.create({
       data: {
         workspaceId: workspace.id,

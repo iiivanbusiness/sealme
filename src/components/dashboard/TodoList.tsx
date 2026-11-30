@@ -50,7 +50,7 @@ type CallAction = (leadId: string, input?: { mode?: string }) => Promise<CallPla
 const SCHEDULED_SHOWN = 5;
 const OTHER_SHOWN = 3;
 
-// The to-do list on the Dashboard (Reminders, under Needs you). However
+// The to-do list on Next steps (Reminders, under Needs you). However
 // many to-dos there are, it stays a screen long: the next thing, what's set
 // for a time, the cold calls as one queue, a few other to-dos, and chips
 // that open late, done and the coming days on demand. The team view is one
@@ -96,7 +96,7 @@ export default function TodoList({
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
           {other ? (
             <>
-              <Link href="/dashboard?todo=team" scroll={false} className="text-[13px] font-medium" style={{ color: "var(--accent-blue)" }}>
+              <Link href="/today?todo=team" scroll={false} className="text-[13px] font-medium" style={{ color: "var(--accent-blue)" }}>
                 ← Team
               </Link>
               <h2 className="truncate text-[15px] font-medium">{other.name}</h2>
@@ -111,7 +111,7 @@ export default function TodoList({
                 return (
                   <Link
                     key={s}
-                    href={`/dashboard?todo=${s}`}
+                    href={`/today?todo=${s}`}
                     scroll={false}
                     role="tab"
                     aria-selected={on}
@@ -185,7 +185,7 @@ function TeamRows({ people, freeLeads, onHandOut }: { people: Person[]; freeLead
         const segments = 10;
         const on = p.total ? Math.round((p.done / p.total) * segments) : 0;
         return (
-          <Link key={p.id} href={`/dashboard?todo=${p.id}`} scroll={false} className="row-hover mx-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 rounded-[12px] px-2 py-2.5 sm:mx-3 sm:grid-cols-[minmax(0,1fr)_auto_72px] sm:px-3">
+          <Link key={p.id} href={`/today?todo=${p.id}`} scroll={false} className="row-hover mx-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 rounded-[12px] px-2 py-2.5 sm:mx-3 sm:grid-cols-[minmax(0,1fr)_auto_72px] sm:px-3">
             <div className="min-w-0">
               <div className="truncate text-[14px] font-medium" style={{ color: "var(--ink)" }}>{p.name}</div>
               <div className="truncate text-[12.5px]" style={{ color: "var(--ink-muted)" }}>{p.next ? `Next: ${p.next}` : p.total ? "All done for today" : "Nothing today"}</div>
@@ -241,7 +241,7 @@ function ListBody({ view, statusAction, callAction }: { view: Extract<TodoView, 
           {view.queueMode && (
             <div className="flex items-center justify-between gap-3 px-2 pb-1.5 text-[12.5px]" style={{ color: "var(--ink-muted)" }}>
               <span>Calling through your queue · {view.queue.left.toLocaleString("en-US")} left</span>
-              <Link href="/dashboard?todo=me" scroll={false} className="font-medium" style={{ color: "var(--accent-blue)" }}>
+              <Link href="/today?todo=me" scroll={false} className="font-medium" style={{ color: "var(--accent-blue)" }}>
                 Stop
               </Link>
             </div>
@@ -275,7 +275,7 @@ function ListBody({ view, statusAction, callAction }: { view: Extract<TodoView, 
               )}
             </div>
             {mine && (
-              <Link href="/dashboard?todo=me&queue=1" scroll={false} className="btn btn-secondary btn-sm flex-none">
+              <Link href="/today?todo=me&queue=1" scroll={false} className="btn btn-secondary btn-sm flex-none">
                 Start calling ›
               </Link>
             )}

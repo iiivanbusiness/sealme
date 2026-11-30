@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { requireProspecting } from "@/lib/prospecting";
 import { leadAccess } from "@/lib/lead-visibility";
 import { cookieTimeZone, dayInZone, startOfDayInZone } from "@/lib/viewer-time";
+import { dueOnDays, taskInZone } from "@/lib/tasks";
 import TeamTable, { type TeamRow } from "@/components/TeamTable";
 import { moveTasks } from "./actions";
 
@@ -30,15 +31,18 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
   const period = rawPeriod === "7d" || rawPeriod === "30d" ? rawPeriod : "";
   const tz = await cookieTimeZone();
   const now = new Date();
-  const todayDate = new Date(`${dayInZone(now, tz)}T00:00:00Z`);
+  const today = dayInZone(now, tz);
+  const tomorrowDate = new Date(new Date(`${today}T00:00:00Z`).getTime() + DAY);
   const since = period === "7d" ? new Date(now.getTime() - 7 * DAY) : period === "30d" ? new Date(now.getTime() - 30 * DAY) : startOfDayInZone(now, tz);
   const ws = workspace.id;
 
-  const [members, open, overdue, due, done, calls, connected, converted] = await Promise.all([
+  const [members, open, dueGroups, done, calls, connected, converted] = await Promise.all([
     prisma.user.findMany({ where: { workspaceId: ws }, select: { id: true, name: true, deactivatedAt: true, role: { select: { name: true } } }, orderBy: { name: "asc" } }),
     prisma.task.groupBy({ by: ["assigneeId"], where: { workspaceId: ws, status: "open" }, _count: { _all: true } }),
-    prisma.task.groupBy({ by: ["assigneeId"], where: { workspaceId: ws, status: "open", dueDate: { lt: todayDate } }, _count: { _all: true } }),
-    prisma.task.groupBy({ by: ["assigneeId"], where: { workspaceId: ws, status: "open", dueDate: { lte: todayDate } }, _count: { _all: true } }),
+    // Overdue and due today go by the viewer's day: a 23:00 call set in
+    // Los Angeles is already tomorrow's in Belgrade. Timed tasks are read a
+    // little wider (dueOnDays) and each group lands on its day below.
+    prisma.task.groupBy({ by: ["assigneeId", "dueDate", "dueTime", "timezone"], where: { workspaceId: ws, status: "open", ...dueOnDays({ lt: tomorrowDate }) }, _count: { _all: true } }),
     prisma.task.groupBy({ by: ["assigneeId"], where: { workspaceId: ws, status: "done", completedAt: { gte: since } }, _count: { _all: true } }),
     prisma.phoneCall.groupBy({ by: ["userId"], where: { workspaceId: ws, startedAt: { gte: since } }, _count: { _all: true } }),
     prisma.phoneCall.groupBy({ by: ["userId"], where: { workspaceId: ws, startedAt: { gte: since }, connected: true }, _count: { _all: true } }),
@@ -46,8 +50,15 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
   ]);
 
   const openBy = countsBy(open, "assigneeId");
-  const overdueBy = countsBy(overdue, "assigneeId");
-  const dueBy = countsBy(due, "assigneeId");
+  const overdueBy = new Map<string, number>();
+  const dueBy = new Map<string, number>();
+  for (const g of dueGroups) {
+    const { day } = taskInZone(g, tz);
+    if (day > today) continue;
+    const id = g.assigneeId ?? "unassigned";
+    dueBy.set(id, (dueBy.get(id) ?? 0) + g._count._all);
+    if (day < today) overdueBy.set(id, (overdueBy.get(id) ?? 0) + g._count._all);
+  }
   const doneBy = countsBy(done, "assigneeId");
   const callsBy = countsBy(calls, "userId");
   const connectedBy = countsBy(connected, "userId");

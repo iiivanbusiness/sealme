@@ -103,6 +103,8 @@ describe("Which documents belong to which call", () => {
     // Process anyway needs something to process, in a mode it takes.
     expect(setAsideRow(call("skipped", { transcript: "  " }), { onCallsPage: true, skipLabels })?.fix).toBeNull();
     expect(setAsideRow(call("skipped", { mode: "meeting" }), { onCallsPage: true, skipLabels })?.fix).toBeNull();
+    // A call that came in without a mode (one voice, set aside) is written up like notes.
+    expect(setAsideRow(call("skipped", { mode: "auto", extracted: { skipped: "one_speaker" } }), { onCallsPage: true, skipLabels })?.fix).toEqual({ href: "/calls?tab=history", label: "Process anyway in Calls" });
     expect(setAsideRow(call("skipped"), { onCallsPage: false, skipLabels })?.fix).toBeNull();
     // A reason SealMe doesn't know, or none, just leaves it out.
     expect(setAsideRow(call("skipped", { extracted: { skipped: "new_reason" } }), { onCallsPage: true, skipLabels })?.reason).toBeNull();

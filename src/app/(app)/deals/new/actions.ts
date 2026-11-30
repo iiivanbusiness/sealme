@@ -12,6 +12,8 @@ import { dealVisibilityFilter } from "@/lib/deal-visibility";
 import { PENDING_TTL_MS, runCallProcessing } from "@/lib/call-inbox";
 import { cookieTimeZone } from "@/lib/viewer-time";
 import { leadForCall } from "@/lib/call-lead";
+import { LEAD_FROM_NAME } from "@/lib/cold-call";
+import { CLOCK_SLACK_MS, EARLIEST_CALL_MS } from "@/lib/call-time";
 
 // What the start-a-call form shows when a call can't be saved: what to fix.
 // The form keeps everything typed in, to fix and send again.
@@ -30,7 +32,8 @@ export async function startCallFromTranscript(_prev: StartCallState, formData: F
 // A meeting recorded in the iPhone app: saved the same way, but the page
 // moves on by itself, after deleting the recording from the phone. Anything
 // that keeps the call from being saved has to throw: the app deletes the
-// recording once this returns.
+// recording once this returns. The call happened when the recording started
+// (calledAt, from the phone), or its length before now.
 export async function saveRecordedMeeting(formData: FormData): Promise<{ leadId: string; callId: string }> {
   formData.set("source", "app");
   // Proposals and contracts are made on the computer.
@@ -39,6 +42,21 @@ export async function saveRecordedMeeting(formData: FormData): Promise<{ leadId:
   const saved = await saveCall(formData);
   if ("error" in saved) throw new Error(saved.error);
   return saved;
+}
+
+// When the call happened, from "When was the call?" (an ISO time the browser
+// made from the rep's own clock, so this server's time zone doesn't matter).
+// Left blank, or not a time, it's now. The iPhone app's time comes from the
+// recording, which nobody can fix by hand and which stays on the phone when
+// the save fails, so one that's off falls back to the recording's length
+// before now instead of failing.
+function callTime(raw: string, fromApp: boolean, seconds: number | null): Date | { error: string } {
+  const now = Date.now();
+  const at = raw ? new Date(raw).getTime() : Number.NaN;
+  if (Number.isFinite(at) && at >= EARLIEST_CALL_MS && at <= now + CLOCK_SLACK_MS) return new Date(Math.min(at, now));
+  if (fromApp) return new Date(now - (seconds ?? 0) * 1000);
+  if (!Number.isFinite(at)) return new Date(now);
+  return { error: at > now ? "The call can't be in the future. Check when it was" : "That call date is too far back. Check when it was" };
 }
 
 // Every call is a call on a lead and always gets notes; a proposal or a
@@ -57,15 +75,19 @@ async function saveCall(formData: FormData): Promise<{ leadId: string; callId: s
   const seconds = Math.round(Number(formData.get("seconds")) || 0) || null;
   if (!transcript) return { error: "Add the recording or paste the transcript first" };
   if (transcript.length > 400_000) return { error: "That transcript is too long. Use one call at a time" };
+  const startedAt = callTime(String(formData.get("calledAt") ?? "").trim(), fromApp, seconds);
+  if ("error" in startedAt) return startedAt;
 
   const workspace = await requireProspecting();
   const access = await leadAccess();
   // The app sends a meeting again when the answer to its first save got lost
   // (a weak signal). If that save went through, the same transcript from the
-  // same person is already being written up.
+  // same person is already being written up. By when it was saved, not when
+  // it happened: a recording sent again from "Not sent yet" can be days old.
+  // (A call has no created time; updatedAt is never earlier than that.)
   if (fromApp) {
     const since = new Date(Date.now() - PENDING_TTL_MS);
-    const already = await prisma.phoneCall.findFirst({ where: { workspaceId: workspace.id, userId: access.userId, source: "app", transcript, startedAt: { gte: since } }, select: { id: true, leadId: true } });
+    const already = await prisma.phoneCall.findFirst({ where: { workspaceId: workspace.id, userId: access.userId, source: "app", transcript, updatedAt: { gte: since } }, select: { id: true, leadId: true } });
     if (already) return { leadId: already.leadId ?? "", callId: already.id };
   }
 
@@ -94,6 +116,10 @@ async function saveCall(formData: FormData): Promise<{ leadId: string; callId: s
       transcript,
       durationSec: seconds,
       sttSeconds: fromRecording ? seconds : null,
+      startedAt,
+      // A lead made from a typed name has no email or phone yet: the call
+      // may still turn out to be with someone on file (see applyColdCall).
+      ...(lead.fromName ? { extracted: { [LEAD_FROM_NAME]: lead.id } } : {}),
     },
     select: { id: true },
   });
@@ -145,11 +171,6 @@ export async function continueLocalCapture(dealId: string): Promise<{ dealId: st
 
   const call = await prisma.call.create({ data: { dealId, source: "local" } });
   const rawToken = await mintLocalCaptureToken(workspace.id, dealId, call.id);
-
-  await prisma.workspace.update({
-    where: { id: workspace.id },
-    data: { callsUsedThisMonth: { increment: 1 } },
-  });
 
   return { dealId, token: rawToken };
 }

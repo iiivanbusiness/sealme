@@ -58,6 +58,18 @@ describe("Deleting a call", () => {
     expect(prisma.phoneCall.delete).not.toHaveBeenCalled();
   });
 
+  it("trashes the call's drafts, checking again in the write that none went out", async () => {
+    prisma.phoneCall.count.mockResolvedValue(0);
+    prisma.deal.findMany.mockResolvedValue([{ id: "d1", kind: "contract", contract: { id: "k1", sentAt: null, status: "draft" } }]);
+    prisma.lead.update.mockResolvedValue({});
+    expect(await deleteCall("c1")).toEqual({});
+    expect(prisma.deal.updateMany.mock.calls[0][0].where).toEqual({
+      id: { in: ["d1"] },
+      OR: [{ contract: null }, { contract: { NOT: { OR: [{ sentAt: { not: null } }, { status: { in: ["sent", "partially_signed", "signed", "expired", "not_signed"] } }] } } }],
+    });
+    expect(prisma.phoneCall.delete).toHaveBeenCalledWith({ where: { id: "c1" } });
+  });
+
   it("leaves a pointer another call that shows shares out of it", async () => {
     prisma.phoneCall.count.mockResolvedValue(1);
     prisma.deal.findMany.mockResolvedValue([]);

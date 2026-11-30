@@ -10,10 +10,12 @@ import { cookieTimeZone, instantInZone } from "@/lib/viewer-time";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-// The Dashboard's Coming up shows today's meetings too.
+// The Dashboard's calendar shows the meetings too, and Next steps (/today)
+// counts today's.
 function refreshPages() {
   revalidatePath("/calendar");
   revalidatePath("/dashboard");
+  revalidatePath("/today");
 }
 
 // A meeting added by hand. The date and time are on the rep's clock (the
@@ -71,6 +73,7 @@ export async function syncGoogleCalendarNow() {
     // fall through to the error redirect set above
   }
   revalidatePath("/dashboard");
+  revalidatePath("/today");
   redirect(redirectTo);
 }
 

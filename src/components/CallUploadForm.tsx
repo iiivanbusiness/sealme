@@ -4,6 +4,7 @@ import { startTransition, useActionState, useEffect, useRef, useState } from "re
 import Link from "next/link";
 import type { CallLeadOption } from "@/app/(app)/leads/search-actions";
 import type { StartCallState } from "@/app/(app)/deals/new/actions";
+import { recordingCallTime } from "@/lib/call-time";
 import { transcriptFromCaptionFile } from "@/lib/recording-transcript";
 import { formatCallDuration as formatDuration, formatFileSize as formatSize, isRecordingFile, transcribeRecordingFile } from "@/lib/recording-upload";
 
@@ -17,8 +18,9 @@ export type TemplateOption = { id: string; name: string };
 // always, a proposal or a contract when ticked. `phone` (the iPhone app)
 // words the file picker for a phone and leaves proposals and contracts to
 // the computer. `initialLead`, `who` and `name` fill in "Who's on the call?"
-// (a meeting from the calendar, see WhoOnCall). A call that can't be saved
-// says why above the button, with everything still filled in.
+// (a meeting from the calendar, see WhoOnCall). "When was the call?" comes
+// filled in (see CallTime). A call that can't be saved says why above the
+// button, with everything still filled in.
 export default function CallUploadForm({
   templates,
   action,
@@ -43,6 +45,10 @@ export default function CallUploadForm({
   const [stage, setStage] = useState<Stage>({ kind: "idle" });
   const [dragging, setDragging] = useState(false);
   const [textFileNote, setTextFileNote] = useState<string | null>(null);
+  // "When was the call?", as the date and time field shows it. Filled in on
+  // the browser (now, or from the recording) until the rep changes it.
+  const [calledAt, setCalledAt] = useState("");
+  const calledAtChanged = useRef(false);
   const recordingInput = useRef<HTMLInputElement>(null);
   const textInput = useRef<HTMLInputElement>(null);
   const [saved, saveAction, saving] = useActionState(action, null);
@@ -65,10 +71,22 @@ export default function CallUploadForm({
     startTransition(() => saveAction(data));
   }
 
+  // Filled in on the browser, so it's the rep's own clock and time zone, and
+  // never over what the rep put in. A pasted transcript has nothing to go
+  // by: now, from when the box opens. A recording goes by its file.
+  function callTimeNow() {
+    if (!calledAtChanged.current) setCalledAt((v) => v || localDateTime(new Date()));
+  }
+
+  function guessCallTime(f: File, seconds: number) {
+    if (!calledAtChanged.current) setCalledAt(localDateTime(recordingCallTime(f.lastModified, seconds, Date.now())));
+  }
+
   async function transcribe(f: File) {
     setFile(f);
     setTranscript("");
     setStage({ kind: "uploading", progress: 0 });
+    guessCallTime(f, 0);
     try {
       const result = await transcribeRecordingFile(f, {
         onProgress: (progress) => setStage({ kind: "uploading", progress }),
@@ -76,6 +94,8 @@ export default function CallUploadForm({
       });
       setTranscript(result.transcript);
       setStage({ kind: "ready", seconds: result.seconds, turns: result.turns });
+      // Now that its length is known.
+      guessCallTime(f, result.seconds);
     } catch (err) {
       setStage({ kind: "error", message: err instanceof Error ? `${err.message}.` : "Couldn't transcribe that recording." });
     }
@@ -119,7 +139,10 @@ export default function CallUploadForm({
   const tab = (key: "recording" | "text", label: string) => (
     <button
       type="button"
-      onClick={() => setSource(key)}
+      onClick={() => {
+        setSource(key);
+        if (key === "text") callTimeNow();
+      }}
       disabled={busy}
       aria-pressed={source === key}
       className="btn btn-sm flex-1 justify-center"
@@ -244,6 +267,16 @@ export default function CallUploadForm({
         </label>
       )}
 
+      {showsTranscript && (
+        <CallTime
+          value={calledAt}
+          onChange={(v) => {
+            calledAtChanged.current = true;
+            setCalledAt(v);
+          }}
+        />
+      )}
+
       {saved?.error && !saving && (
         <div role="alert" className="chip chip-warn w-full justify-start whitespace-normal px-4 py-2.5 text-[12.5px]">
           {saved.error}
@@ -260,6 +293,30 @@ export default function CallUploadForm({
         </button>
       )}
     </form>
+  );
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+// A time as a date and time field holds it: "2026-11-21T14:05", on this
+// browser's clock.
+function localDateTime(d: Date): string {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+// "When was the call?": filled in, so normally left alone. What's sent is
+// an ISO time made here, so the server never has to guess the rep's time
+// zone; left empty it's now.
+function CallTime({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const at = value ? new Date(value) : null;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor="call-time" className="text-[13px] font-medium">
+        When was the call?
+      </label>
+      <input id="call-time" type="datetime-local" value={value} onChange={(e) => onChange(e.target.value)} className="input w-full min-w-0" />
+      <input type="hidden" name="calledAt" value={at && !Number.isNaN(at.getTime()) ? at.toISOString() : ""} />
+    </div>
   );
 }
 
@@ -349,8 +406,10 @@ function MakeRow({ kind, templates, checked, pickable, onChange }: { kind: "prop
 // "Who's on the call?": one field. Typing offers the leads already on file
 // (by name, company, email or phone); picking one puts the call under them.
 // Anything typed and not picked starts a new lead (an email or phone already
-// on a lead goes to that lead), and nothing at all lets the call name the
-// lead. Also on the iPhone app's recorder.
+// on a lead goes to that lead; a name never does, since two people can share
+// one), and nothing at all lets the call name the lead. A lead started from
+// a name can still turn out to be someone on file, by the email or phone the
+// call hears (see applyColdCall). Also on the iPhone app's recorder.
 // From a meeting: initialLead starts picked (the lead SealMe matched), or
 // `initial` is typed in (the attendee's email or name). `name` is the
 // meeting's name for that email, so a lead made from it is named; it goes

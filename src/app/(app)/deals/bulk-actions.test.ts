@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { prisma, refreshLeadPipeline, syncLeadClient, leadForClient } = vi.hoisted(() => ({
+const { prisma, refreshLeadPipeline, syncLeadClient, leadForClient, syncRestoredContract } = vi.hoisted(() => ({
   prisma: { deal: { findFirst: vi.fn(), update: vi.fn() } },
   refreshLeadPipeline: vi.fn(),
   syncLeadClient: vi.fn(),
   leadForClient: vi.fn(),
+  syncRestoredContract: vi.fn(),
 }));
 vi.mock("@/lib/db", () => ({ prisma }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -14,6 +15,7 @@ vi.mock("@/lib/auth", () => ({ auth: async () => ({ user: { email: "ana@agency.t
 vi.mock("@/lib/audit", () => ({ logAudit: vi.fn() }));
 vi.mock("@/lib/lead-pipeline", () => ({ refreshLeadPipeline, syncLeadClient }));
 vi.mock("@/lib/client-lead", () => ({ leadForClient }));
+vi.mock("@/lib/docusign-sync", () => ({ syncRestoredContract }));
 
 import { restoreDeal } from "./bulk-actions";
 
@@ -42,5 +44,20 @@ describe("Putting a deal back from the trash", () => {
     await restoreDeal("d1");
     expect(syncLeadClient).not.toHaveBeenCalled();
     expect(refreshLeadPipeline).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads a DocuSign envelope again once out of the trash, where nothing read it", async () => {
+    prisma.deal.findFirst.mockResolvedValue(trashed({ leadId: "l1", contract: { id: "k1", status: "sent", docusignEnvelopeId: "env-1" } }));
+    await restoreDeal("d1");
+    expect(syncRestoredContract).toHaveBeenCalledWith("k1");
+    expect(prisma.deal.update.mock.invocationCallOrder[0]).toBeLessThan(syncRestoredContract.mock.invocationCallOrder[0]);
+  });
+
+  it("asks DocuSign nothing without an envelope, or for a contract that's signed", async () => {
+    prisma.deal.findFirst.mockResolvedValue(trashed({ leadId: "l1", contract: { id: "k1", status: "changes_requested", docusignEnvelopeId: null } }));
+    await restoreDeal("d1");
+    prisma.deal.findFirst.mockResolvedValue(trashed({ leadId: "l1", contract: { id: "k1", status: "signed", docusignEnvelopeId: "env-1" } }));
+    await restoreDeal("d1");
+    expect(syncRestoredContract).not.toHaveBeenCalled();
   });
 });

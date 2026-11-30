@@ -115,6 +115,9 @@ export default function MeetingRecorder({ save, searchLeads }: { save: (formData
       data.set("transcript", heard.transcript);
       data.set("seconds", String(Math.round(recording.seconds || heard.seconds)));
       data.set("leadId", leadId);
+      // When the meeting was: when this recording started, even when it's
+      // sent days later from "Not sent yet".
+      if (Number.isFinite(recording.startedAt) && recording.startedAt > 0) data.set("calledAt", new Date(recording.startedAt).toISOString());
       const saved = await save(data);
       // Saved: the recording can go from the phone.
       await recorder.discard(recording.path).catch(() => {});

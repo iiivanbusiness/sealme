@@ -5,7 +5,8 @@ import { useState, useTransition } from "react";
 import type { GetStartedStep } from "@/lib/get-started";
 import { useGuideSeen } from "@/lib/guide-seen";
 
-// The setup guide at the top of the Dashboard (see lib/get-started.ts).
+// The setup guide at the top of the Dashboard, opened from "Setup guide" in
+// the menu (see lib/get-started.ts).
 // The first step that isn't done is the one with the button; the rest are
 // a tap on the row. Each step opens the place it's done, where a short tip
 // says what happens there (GuideTip). Hide puts it away; "Setup guide" in

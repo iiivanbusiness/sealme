@@ -7,7 +7,7 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { logAudit } from "@/lib/audit";
 import { notifyChangesRequested } from "@/lib/review";
 import { advanceSigningOrFinalize } from "@/lib/signing";
-import { canCommentOnClauses, signPageMessage, signPageState } from "./sign-state";
+import { canCommentOnClauses, signable, signPageMessage, signPageState } from "./sign-state";
 
 const PROPOSAL_ERROR = "This is a proposal. There's nothing to sign.";
 
@@ -36,17 +36,18 @@ export async function signContract(contractId: string, formData: FormData): Prom
   // "sent" in this same write, so a second submit racing this one finds
   // nothing to update; advanceSigningOrFinalize then settles on
   // partially_signed or signed. A proposal is never signed: the page
-  // doesn't offer it, and this write can't do it either.
+  // doesn't offer it, and this write can't do it either. Nor is anything in
+  // the trash, even if it went there after the page loaded.
   const now = new Date();
   const result = await prisma.contract.updateMany({
-    where: { id: contractId, status: "sent", deliveryMethod: "sealme", OR: [{ expiresAt: null }, { expiresAt: { gt: now } }], deal: { kind: { not: "proposal" } } },
+    where: { id: contractId, status: "sent", deliveryMethod: "sealme", OR: [{ expiresAt: null }, { expiresAt: { gt: now } }], deal: { kind: { not: "proposal" }, trashedAt: null } },
     data: { status: "partially_signed", signedAt: now, signerName, signerIp: ip, signatureImage },
   });
   if (result.count === 0) {
     const current = await prisma.contract.findUnique({ where: { id: contractId }, include: { deal: { include: { workspace: true } } } });
     if (!current) return { error: "Not found" };
     if (current.deal.kind === "proposal") return { error: PROPOSAL_ERROR };
-    const state = signPageState(current, now);
+    const state = signPageState(signable(current), now);
     // A double-submit after the first one went through: just show it signed.
     if (state === "signed") redirect(`/sign/${contractId}`);
     return { error: signPageMessage(state, current.deal.workspace.name) ?? "This agreement can't be signed right now. Refresh the page." };
@@ -91,13 +92,14 @@ export async function requestClauseChange(contractId: string, clauseTitle: strin
   const contract = await prisma.contract.findUnique({ where: { id: contractId }, include: { deal: { include: { workspace: true } } } });
   if (!contract) return { error: "Not found" };
   if (contract.deal.kind === "proposal") return { error: PROPOSAL_ERROR };
-  const closed = signPageMessage(signPageState(contract), contract.deal.workspace.name) ?? "This agreement can no longer be changed";
-  if (!canCommentOnClauses({ ...contract, kind: contract.deal.kind })) return { error: closed };
+  const closed = signPageMessage(signPageState(signable(contract)), contract.deal.workspace.name) ?? "This agreement can no longer be changed";
+  if (!canCommentOnClauses(signable(contract))) return { error: closed };
 
-  // Guarded the same way as signing: a contract that moved into approval
-  // or got signed since the page loaded doesn't get pulled back.
+  // Guarded the same way as signing: a contract that moved into approval,
+  // got signed or went to the trash since the page loaded doesn't get
+  // pulled back.
   const moved = await prisma.contract.updateMany({
-    where: { id: contractId, status: { in: ["sent", "changes_requested"] }, deal: { kind: { not: "proposal" } } },
+    where: { id: contractId, status: { in: ["sent", "changes_requested"] }, deal: { kind: { not: "proposal" }, trashedAt: null } },
     data: { status: "changes_requested" },
   });
   if (moved.count === 0) return { error: closed };

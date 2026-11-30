@@ -1,11 +1,12 @@
 import crypto from "crypto";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { prisma, visibility, leadForCall } = vi.hoisted(() => ({
   prisma: {
-    localCaptureToken: { findFirst: vi.fn(), update: vi.fn() },
+    localCaptureToken: { findFirst: vi.fn(), update: vi.fn(), create: vi.fn() },
     deal: { findFirst: vi.fn(), updateMany: vi.fn() },
-    call: { updateMany: vi.fn() },
+    call: { updateMany: vi.fn(), create: vi.fn() },
+    workspace: { update: vi.fn() },
     dealField: { count: vi.fn() },
     phoneCall: { findFirst: vi.fn(), create: vi.fn() },
     lead: { update: vi.fn() },
@@ -33,11 +34,11 @@ vi.mock("@/lib/prospecting", () => ({ requireProspecting: async () => ({ id: "w1
 vi.mock("@/lib/lead-visibility", () => ({ leadAccess: async () => visibility }));
 vi.mock("@/lib/call-lead", () => ({ leadForCall }));
 vi.mock("@/lib/call-inbox", () => ({ PENDING_TTL_MS: 0, runCallProcessing: vi.fn() }));
-vi.mock("@/lib/cold-call", () => ({ NEW_LEAD_NAME: "New lead" }));
+vi.mock("@/lib/cold-call", () => ({ NEW_LEAD_NAME: "New lead", LEAD_FROM_NAME: "leadFromName" }));
 vi.mock("@/lib/viewer-time", () => ({ cookieTimeZone: async () => "UTC" }));
 
 import { redirect } from "next/navigation";
-import { discardLocalCapture, saveRecordedMeeting, startCallFromTranscript } from "./actions";
+import { continueLocalCapture, discardLocalCapture, saveRecordedMeeting, startCallFromTranscript } from "./actions";
 
 const tokenHash = crypto.createHash("sha256").update("tok").digest("hex");
 
@@ -46,6 +47,21 @@ beforeEach(() => {
   prisma.localCaptureToken.findFirst.mockResolvedValue({ id: "t1", callId: "c1" });
   prisma.deal.findFirst.mockResolvedValue({ id: "d1" });
   prisma.dealField.count.mockResolvedValue(2);
+});
+
+describe("A follow-up call on a deal from the desktop app", () => {
+  it("gets its own call and token, and adds nothing to the workspace's extra minutes", async () => {
+    prisma.deal.findFirst.mockResolvedValue({ id: "d1", status: "ready" });
+    prisma.call.create.mockResolvedValue({ id: "c2" });
+
+    const result = await continueLocalCapture("d1");
+
+    expect(result).toMatchObject({ dealId: "d1" });
+    expect(prisma.call.create).toHaveBeenCalledWith({ data: { dealId: "d1", source: "local" } });
+    expect(prisma.localCaptureToken.create.mock.calls[0][0].data).toMatchObject({ workspaceId: "w1", dealId: "d1", callId: "c2" });
+    // Minutes used are counted from the calls themselves (plan-usage.ts).
+    expect(prisma.workspace.update).not.toHaveBeenCalled();
+  });
 });
 
 describe("Discarding a call recorded in the desktop app", () => {
@@ -87,7 +103,7 @@ const form = (fields: Record<string, string>) => {
 
 describe("Saving a call from Start a call", () => {
   beforeEach(() => {
-    leadForCall.mockResolvedValue({ id: "l1", fresh: false });
+    leadForCall.mockResolvedValue({ id: "l1", fresh: false, fromName: false });
     prisma.phoneCall.create.mockResolvedValue({ id: "pc1" });
     prisma.contractTemplate.findFirst.mockResolvedValue(null);
   });
@@ -98,7 +114,7 @@ describe("Saving a call from Start a call", () => {
   });
 
   it("opens a lead the call still has to name the same way", async () => {
-    leadForCall.mockResolvedValue({ id: "l-new", fresh: true });
+    leadForCall.mockResolvedValue({ id: "l-new", fresh: true, fromName: false });
     await startCallFromTranscript(null, form({ transcript: "Rep: Hi", source: "text" }));
     expect(redirect).toHaveBeenCalledWith("/leads/l-new?call=pc1&added=1");
   });
@@ -119,10 +135,82 @@ describe("Saving a call from Start a call", () => {
     expect(prisma.phoneCall.create.mock.calls[0][0].data).toMatchObject({ source: "upload", durationSec: 61, sttSeconds: 61 });
   });
 
+  it("marks a call whose lead was just made from a typed name, so the call can still find them on file", async () => {
+    leadForCall.mockResolvedValue({ id: "l-typed", fresh: false, fromName: true });
+    await startCallFromTranscript(null, form({ transcript: "Rep: Hi", who: "Dana Reyes", source: "text" }));
+    expect(prisma.phoneCall.create.mock.calls[0][0].data.extracted).toEqual({ leadFromName: "l-typed" });
+
+    vi.clearAllMocks();
+    leadForCall.mockResolvedValue({ id: "l1", fresh: false, fromName: false });
+    await startCallFromTranscript(null, form({ transcript: "Rep: Hi", leadId: "l1", source: "text" }));
+    expect(prisma.phoneCall.create.mock.calls[0][0].data).not.toHaveProperty("extracted");
+  });
+
   it("still throws for the iPhone app, which deletes the recording once the save returns", async () => {
     await expect(saveRecordedMeeting(form({ transcript: "" }))).rejects.toThrow("Add the recording or paste the transcript first");
     // It hands back where the call landed, so the app can open that call on the lead.
     await expect(saveRecordedMeeting(form({ transcript: "Rep: Hi", seconds: "90" }))).resolves.toMatchObject({ leadId: expect.any(String), callId: expect.any(String) });
     expect(prisma.phoneCall.create.mock.calls[0][0].data).toMatchObject({ source: "app", wantsProposal: false, wantsContract: false });
+  });
+});
+
+describe("When the call happened", () => {
+  const NOW = new Date("2026-11-21T15:00:00Z");
+  const startedAt = () => prisma.phoneCall.create.mock.calls[0][0].data.startedAt;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    leadForCall.mockResolvedValue({ id: "l1", fresh: false, fromName: false });
+    prisma.phoneCall.create.mockResolvedValue({ id: "pc1" });
+    prisma.phoneCall.findFirst.mockResolvedValue(null);
+    prisma.contractTemplate.findFirst.mockResolvedValue(null);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("is the time the rep gave", async () => {
+    await startCallFromTranscript(null, form({ transcript: "Rep: Hi", source: "recording", seconds: "600", calledAt: "2026-11-10T13:30:00.000Z" }));
+    expect(startedAt()).toEqual(new Date("2026-11-10T13:30:00Z"));
+  });
+
+  it("is now when it's left blank or isn't a time, and never ahead of now", async () => {
+    for (const calledAt of ["", "not a date"]) {
+      vi.clearAllMocks();
+      await startCallFromTranscript(null, form({ transcript: "Rep: Hi", source: "text", calledAt }));
+      expect(startedAt()).toEqual(NOW);
+    }
+    // A clock a minute or two ahead is fine, and counts as now.
+    vi.clearAllMocks();
+    await startCallFromTranscript(null, form({ transcript: "Rep: Hi", source: "text", calledAt: "2026-11-21T15:02:00.000Z" }));
+    expect(startedAt()).toEqual(NOW);
+  });
+
+  it("hands back what to fix for a time in the future or before 2000, and saves nothing", async () => {
+    expect(await startCallFromTranscript(null, form({ transcript: "Rep: Hi", source: "text", calledAt: "2026-11-21T16:00:00.000Z" }))).toEqual({ error: "The call can't be in the future. Check when it was" });
+    expect(await startCallFromTranscript(null, form({ transcript: "Rep: Hi", source: "text", calledAt: "1999-12-31T12:00:00.000Z" }))).toEqual({ error: "That call date is too far back. Check when it was" });
+    expect(prisma.phoneCall.create).not.toHaveBeenCalled();
+    expect(leadForCall).not.toHaveBeenCalled();
+  });
+
+  it("is when the iPhone app's recording started, or its length before now", async () => {
+    await saveRecordedMeeting(form({ transcript: "Rep: Hi", seconds: "1800", calledAt: "2026-11-19T09:00:00.000Z" }));
+    expect(startedAt()).toEqual(new Date("2026-11-19T09:00:00Z"));
+
+    // No time from the phone, or one that's off: never a failed save, which
+    // would keep the recording on the phone for good.
+    for (const calledAt of ["", "2027-01-01T00:00:00.000Z"]) {
+      vi.clearAllMocks();
+      await saveRecordedMeeting(form({ transcript: "Rep: Hi", seconds: "1800", calledAt }));
+      expect(startedAt()).toEqual(new Date(NOW.getTime() - 1800 * 1000));
+    }
+  });
+
+  it("finds a meeting the app sent again by when it was saved, not when it happened", async () => {
+    prisma.phoneCall.findFirst.mockResolvedValue({ id: "pc-first", leadId: "l1" });
+    expect(await saveRecordedMeeting(form({ transcript: "Rep: Hi", seconds: "90", calledAt: "2026-11-01T09:00:00.000Z" }))).toEqual({ leadId: "l1", callId: "pc-first" });
+    expect(prisma.phoneCall.findFirst.mock.calls[0][0].where).toMatchObject({ source: "app", transcript: "Rep: Hi", updatedAt: { gte: expect.any(Date) } });
+    expect(prisma.phoneCall.create).not.toHaveBeenCalled();
   });
 });

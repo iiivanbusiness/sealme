@@ -31,7 +31,8 @@ export async function GET(req: Request) {
     const session = await auth();
     await logAudit({ workspaceId, actorEmail: session?.user?.email, action: "slack.connected", metadata: { teamName } });
 
-    return NextResponse.redirect(new URL("/settings?slack_connected=1", req.url));
+    // #slack opens Settings > Advanced on the Slack card, where the channel is picked.
+    return NextResponse.redirect(new URL("/settings?slack_connected=1#slack", req.url));
   } catch (err) {
     console.error("Slack OAuth callback failed", err);
     return NextResponse.redirect(new URL("/settings?error=slack_token_exchange", req.url));

@@ -56,13 +56,28 @@ async function hubspot<T>(token: string, path: string, init?: RequestInit): Prom
   return (await res.json()) as T;
 }
 
+// An older call (an upload of last week's call, written up after a newer
+// one on this lead) goes on as history, but the lead's status stays where
+// the newer call left it, the same rule as in SealMe (see applyColdCall):
+// last Friday's "not interested" mustn't undo Monday's meeting, and a
+// closed-out status never moves back.
+async function hasNewerCall(call: { id: string; leadId: string; startedAt: Date }): Promise<boolean> {
+  const newer = await prisma.phoneCall.findFirst({
+    where: { leadId: call.leadId, status: "processed", id: { not: call.id }, startedAt: { gt: call.startedAt } },
+    select: { id: true },
+  });
+  return Boolean(newer);
+}
+
 type CallForCrm = {
   id: string;
+  leadId: string;
   mode: string;
   outcome: string | null;
   summary: string | null;
   durationSec: number | null;
   startedAt: Date;
+  processedAt: Date | null;
   timeZone: string;
   hubspotCallId: string | null;
   salesforceTaskId: string | null;
@@ -85,7 +100,7 @@ async function logToHubspot(token: string, contactId: string, call: CallForCrm):
   });
 
   const target = call.outcome ? hubspotLeadStatusFor(call.outcome) : null;
-  if (target) {
+  if (target && !(await hasNewerCall(call))) {
     const [property, contact] = await Promise.all([
       hubspot<{ options?: { value: string; hidden?: boolean }[] }>(token, "/crm/v3/properties/contacts/hs_lead_status"),
       hubspot<{ properties: { hs_lead_status?: string | null } }>(token, `/crm/v3/objects/contacts/${encodeURIComponent(contactId)}?properties=hs_lead_status`),
@@ -133,7 +148,7 @@ async function logToSalesforce(workspaceId: string, recordId: string, recordType
   if (!res.ok) throw new Error(`Salesforce Task creation failed: ${res.status} ${await res.text()}`);
   const task = (await res.json()) as { id: string };
 
-  if (recordType !== "Contact" && call.outcome) {
+  if (recordType !== "Contact" && call.outcome && !(await hasNewerCall(call))) {
     const describe = await salesforceGet<{ fields: { name: string; picklistValues?: { value: string; active: boolean }[] }[] }>(workspaceId, `${base}/Lead/describe`);
     const available = (describe.fields.find((f) => f.name === "Status")?.picklistValues ?? []).filter((p) => p.active).map((p) => p.value);
     const target = salesforceLeadStatusFor(call.outcome, available);
@@ -160,6 +175,13 @@ function nextStepTitle(type: string, leadName: string): string {
 type GhlWorkspace = { ghlLocationId: string; ghlAccessToken: string; ghlPipelineId: string | null; ghlStageId: string | null };
 type GhlLead = { id: string; name: string; email: string | null; phone: string | null; company: string | null; ghlContactId: string | null; ghlOpportunityId: string | null };
 
+// When the to-dos a call set up were made: in the same write that marked it
+// written up (a couple of seconds of slack for the clocks), or since it
+// started for a call that has no such time.
+export function nextStepSince(call: { startedAt: Date; processedAt: Date | null }): Date {
+  return call.processedAt ? new Date(call.processedAt.getTime() - 2_000) : call.startedAt;
+}
+
 // GoHighLevel: unlike HubSpot and Salesforce, these leads mostly start in
 // SealMe, so the contact is found (by email or phone) or made the first
 // time. Then the write-up goes on as a note, the call's next step as a task,
@@ -172,9 +194,11 @@ async function logToGohighlevel(workspace: GhlWorkspace, lead: GhlLead, call: Ca
     await prisma.lead.update({ where: { id: lead.id }, data: { ghlContactId: contactId } });
   }
 
-  // The next step this call set: the lead's open to-do made since it started.
+  // The next step this call set: the lead's open to-do made since it was
+  // written up (its follow-up is saved in the same write as the notes). Not
+  // since it started: an uploaded recording can be days old.
   const next = await prisma.task.findFirst({
-    where: { leadId: lead.id, status: "open", createdAt: { gte: call.startedAt } },
+    where: { leadId: lead.id, status: "open", createdAt: { gte: nextStepSince(call) } },
     select: { type: true, note: true, dueDate: true },
     orderBy: { dueDate: "asc" },
   });
@@ -202,7 +226,8 @@ async function logToGohighlevel(workspace: GhlWorkspace, lead: GhlLead, call: Ca
 }
 
 // After a call is processed: the call and its summary go onto the lead in
-// the CRM it came from, and its status there moves along. Only for leads
+// the CRM it came from, and its status there moves along (unless a newer
+// call on the lead already moved it, see hasNewerCall). Only for leads
 // that came from HubSpot or Salesforce, only while that integration is on,
 // and only once per call. GoHighLevel, when connected, gets every processed
 // call with a named lead (see logToGohighlevel). Never throws; a failure is
@@ -220,6 +245,7 @@ export async function pushCallToCrm(callId: string): Promise<void> {
       notes: true,
       durationSec: true,
       startedAt: true,
+      processedAt: true,
       hubspotCallId: true,
       salesforceTaskId: true,
       ghlNoteId: true,
@@ -260,7 +286,7 @@ export async function pushCallToCrm(callId: string): Promise<void> {
   const { lead, workspace } = call;
   // Dates in the CRM fall on the rep's day, not UTC's.
   const tz = call.user?.timezone;
-  const crmCall = { ...call, timeZone: tz && isValidTimeZone(tz) ? tz : "UTC" };
+  const crmCall = { ...call, leadId: lead.id, timeZone: tz && isValidTimeZone(tz) ? tz : "UTC" };
 
   if (lead.hubspotContactId && workspace.hubspotEnabled && workspace.hubspotAccessToken && !call.hubspotCallId) {
     try {

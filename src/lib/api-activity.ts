@@ -60,6 +60,8 @@ export type CallInput = {
   recordingUrl: string | null;
   startedAt: Date;
   durationSec: number | null;
+  // cold is notes only, sales is notes and a contract. Left out, notes
+  // only: SealMe never guesses a contract from what was said.
   kind: "cold" | "sales" | null;
   toNumber: string | null;
 };
@@ -236,7 +238,8 @@ export async function bookMeeting(o: {
   ]);
   if (leadData.pipelineStage) await refreshLeadPipeline(lead.id);
 
-  if (rep) await notifyTasksAssigned({ workspaceId, assigneeId: rep.id, actorName: o.actorName, count: 1, type: "sales_call", dueDate, dueTime: input.time, lead: { id: lead.id, name: lead.name } });
+  // The meeting's zone goes along, so the rep reads the time on their own clock.
+  if (rep) await notifyTasksAssigned({ workspaceId, assigneeId: rep.id, actorName: o.actorName, count: 1, type: "sales_call", dueDate, dueTime: input.time, timezone: timeZone, lead: { id: lead.id, name: lead.name } });
   await dispatchLeadsUpdated(workspaceId, [leadChanges(lead.id, lead, leadData)]);
   await dispatchMeetingsBooked(workspaceId, [{ leadId: lead.id, repId: rep?.id ?? null, date: input.date, time: input.time, timeZone, source: "api", taskId: task.id }]);
   return task.id;

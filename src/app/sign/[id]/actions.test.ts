@@ -103,3 +103,50 @@ describe("Commenting on a proposal's clause", () => {
     expect(prisma.contract.updateMany.mock.calls[0][0].where).toMatchObject({ deal: { kind: { not: "proposal" } } });
   });
 });
+
+describe("A contract in the trash", () => {
+  const sentContract = {
+    id: "k1",
+    dealId: "d1",
+    status: "sent",
+    deliveryMethod: "sealme",
+    expiresAt: null,
+    deal: { kind: "contract", workspaceId: "w1", trashedAt: new Date("2026-11-20T10:00:00Z"), workspace: { name: "Agency" } },
+  };
+  const WITHDRAWN = "This agreement was withdrawn. Ask Agency for a new link.";
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it("can't be signed: the write itself leaves out anything in the trash", async () => {
+    prisma.contract.updateMany.mockResolvedValue({ count: 0 });
+    prisma.contract.findUnique.mockResolvedValue(sentContract);
+
+    expect(await signContract("k1", signForm())).toEqual({ error: WITHDRAWN });
+    expect(prisma.contract.updateMany.mock.calls[0][0].where).toMatchObject({ id: "k1", status: "sent", deal: { kind: { not: "proposal" }, trashedAt: null } });
+    expect(advanceSigningOrFinalize).not.toHaveBeenCalled();
+    expect(logAudit).not.toHaveBeenCalled();
+  });
+
+  it("takes no clause comment, before anything changes", async () => {
+    prisma.contract.findUnique.mockResolvedValue(sentContract);
+    const fd = new FormData();
+    fd.append("comment", "Lower the fee");
+
+    expect(await requestClauseChange("k1", "Fees", fd)).toEqual({ error: WITHDRAWN });
+    expect(prisma.contract.updateMany).not.toHaveBeenCalled();
+    expect(prisma.clauseComment.create).not.toHaveBeenCalled();
+    expect(notifyChangesRequested).not.toHaveBeenCalled();
+  });
+
+  it("keeps a comment out when it went to the trash after the page loaded", async () => {
+    prisma.contract.findUnique.mockResolvedValue({ ...sentContract, deal: { ...sentContract.deal, trashedAt: null } });
+    prisma.contract.updateMany.mockResolvedValue({ count: 0 });
+    const fd = new FormData();
+    fd.append("comment", "Lower the fee");
+
+    expect(await requestClauseChange("k1", "Fees", fd)).toEqual({ error: expect.any(String) });
+    expect(prisma.contract.updateMany.mock.calls[0][0].where).toMatchObject({ deal: { trashedAt: null } });
+    expect(prisma.clauseComment.create).not.toHaveBeenCalled();
+    expect(notifyChangesRequested).not.toHaveBeenCalled();
+  });
+});

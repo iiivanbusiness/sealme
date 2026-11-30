@@ -56,6 +56,8 @@ export type ReviewStepData = {
 // already revalidatePath, but that only refreshes the page for whoever just
 // acted. This is the read side that makes the state visible live to
 // everyone else without them having to reload.
+// pendingSigners: our side's counter-signers still to sign, by name, in
+// signing order, so a partly signed contract says who it's waiting on.
 export async function getReviewState(dealId: string): Promise<{
   contractStatus: string;
   dealStatus: string;
@@ -63,6 +65,7 @@ export async function getReviewState(dealId: string): Promise<{
   contractSentAt: Date | null;
   contractSignedAt: Date | null;
   steps: ReviewStepData[];
+  pendingSigners: string[];
 } | null> {
   const { where } = await dealVisibilityFilter();
   const workspaceId = await requireWorkspaceId();
@@ -81,6 +84,7 @@ export async function getReviewState(dealId: string): Promise<{
             },
             orderBy: { order: "asc" },
           },
+          signers: { where: { status: "pending" }, orderBy: { order: "asc" }, select: { name: true } },
         },
       },
     },
@@ -109,6 +113,7 @@ export async function getReviewState(dealId: string): Promise<{
       checklistItems: s.checklistItems.map((i) => ({ id: i.id, label: i.label, done: i.done })),
       comments: s.comments.map((c) => ({ id: c.id, authorName: c.authorName, authorEmail: c.authorEmail, body: c.body, createdAt: c.createdAt.toISOString() })),
     })),
+    pendingSigners: deal.contract.signers.map((s) => s.name),
   };
 }
 

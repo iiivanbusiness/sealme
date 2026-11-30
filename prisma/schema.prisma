@@ -13,13 +13,22 @@ datasource db {
 model Workspace {
   id                 String   @id @default(cuid())
   name               String
+  // Free | Starter | Pro | Custom (see src/lib/plans.ts). Anything else,
+  // like the old default "Growth", reads as Free.
   plan               String   @default("Growth")
-  callsUsedThisMonth Int      @default(0)
-  callsLimit         Int      @default(15)
+  // Call minutes, set by hand on /admin until there's card billing. Both
+  // reuse old columns, renamed here with @map so no migration was needed:
+  // bonusMinutes is the old "callsUsedThisMonth" (extra minutes bought for
+  // the current month, zeroed on the 1st by the renewals cron) and
+  // customMinutes is the old "callsLimit" (the monthly minutes of a Custom
+  // plan, unused on the others). Minutes used are counted from the calls
+  // themselves (src/lib/plan-usage.ts), never stored.
+  bonusMinutes       Int      @default(0) @map("callsUsedThisMonth")
+  customMinutes      Int      @default(15) @map("callsLimit")
   // Separate cap for the freeform AI support chat (see support-chat/route.ts)
   // — each message is its own Anthropic call billed to SealMe's own account,
   // not the workspace's, so this exists to bound that cost per workspace
-  // rather than to meter a customer-facing quota like callsLimit.
+  // rather than to meter a customer-facing quota like call minutes.
   aiChatMessagesUsedThisMonth Int @default(0)
   aiChatMessagesLimit         Int @default(50)
   // No longer read or written: nothing goes to a client without a rep's
@@ -1429,6 +1438,9 @@ model PhoneCall {
   @@index([workspaceId, status])
   @@index([userId, status])
   @@index([leadId])
+  // Calls in a stretch of days: the Dashboard's calls per day and the
+  // minutes used this month both read a workspace's calls by startedAt.
+  @@index([workspaceId, startedAt])
 }
 
 // "I'm about to call this lead": made when a rep taps Call on a lead, and

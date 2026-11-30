@@ -8,6 +8,8 @@ import { NEW_LEAD_NAME, PLACEHOLDER_CLIENT } from "@/lib/cold-call";
 import { docFailed, sharingPointerWhere } from "@/lib/call-docs";
 import { logAudit } from "@/lib/audit";
 import { reportError } from "@/lib/error-report";
+import { isValidTimeZone } from "@/lib/tasks";
+import { dayInZone } from "@/lib/viewer-time";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -70,7 +72,7 @@ export async function createContractFromProposal(
   userId: string,
   options: { templateId?: string | null } = {},
 ): Promise<{ dealId: string; existed: boolean; hasMissing: boolean }> {
-  const user = await prisma.user.findFirst({ where: { id: userId, deactivatedAt: null }, select: { id: true, workspaceId: true, teamId: true, email: true } });
+  const user = await prisma.user.findFirst({ where: { id: userId, deactivatedAt: null }, select: { id: true, workspaceId: true, teamId: true, email: true, timezone: true } });
   if (!user) throw new Error("User not found");
   const workspaceId = user.workspaceId;
 
@@ -80,10 +82,11 @@ export async function createContractFromProposal(
       fields: { orderBy: { orderIndex: "asc" } },
       client: true,
       lead: { select: { id: true, name: true, company: true, title: true, email: true, phone: true } },
+      owner: { select: { timezone: true } },
       phoneCall: {
-        select: { id: true, leadId: true, dealId: true, status: true, transcript: true, templateId: true, wantsContract: true, mode: true, processedAt: true, extracted: true },
+        select: { id: true, leadId: true, dealId: true, status: true, transcript: true, templateId: true, wantsContract: true, mode: true, processedAt: true, extracted: true, startedAt: true },
       },
-      calls: { select: { transcript: true }, orderBy: { startedAt: "asc" } },
+      calls: { select: { transcript: true, startedAt: true }, orderBy: { startedAt: "asc" } },
       derivedDeals: { where: { kind: { not: "proposal" }, trashedAt: null }, select: { id: true, status: true }, orderBy: { createdAt: "desc" }, take: 1 },
     },
   });
@@ -205,7 +208,13 @@ export async function createContractFromProposal(
   if (gaps.length > 0 && transcript) {
     try {
       const wanted = new Set(gaps);
-      const extracted = await extractDealFromTranscript(transcript, gaps);
+      // "We start Monday" counts from the day of the call the proposal came
+      // from, on its owner's clock (whoever clicked when it has no owner,
+      // UTC when the zone isn't known).
+      const zone = proposal.owner?.timezone ?? user.timezone;
+      const callAt = proposal.phoneCall?.startedAt ?? proposal.calls[0]?.startedAt ?? new Date();
+      const callDay = dayInZone(callAt, zone && isValidTimeZone(zone) ? zone : "UTC");
+      const extracted = await extractDealFromTranscript(transcript, gaps, { callDay });
       const heard = new Map(extracted.fields.filter((f) => wanted.has(f.fieldKey) && f.value?.trim()).map((f) => [f.fieldKey, f]));
       rows = rows.map((r) => {
         const f = r.status === "missing" ? heard.get(r.fieldKey) : undefined;

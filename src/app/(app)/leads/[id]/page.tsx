@@ -5,7 +5,7 @@ import { requireProspecting } from "@/lib/prospecting";
 import { isPhoneApp } from "@/lib/phone-app-server";
 import { leadAccess } from "@/lib/lead-visibility";
 import { formatPhone } from "@/lib/phone";
-import { isTelnyxConfigured } from "@/lib/telnyx";
+import { phoneCallsEnabled } from "@/lib/phone-calls";
 import { leadIsInactive, INACTIVE_STAGES, PIPELINE_STAGE_CHIP, PIPELINE_STAGE_LABEL } from "@/lib/lead-pipeline";
 import { overviewFromCall } from "@/lib/lead-overview";
 import { docStatus } from "@/lib/doc-status";
@@ -73,13 +73,17 @@ export default async function LeadPage({
 
   const [access, phone, timeZone] = await Promise.all([leadAccess(), isPhoneApp(), cookieTimeZone()]);
   const lead = await prisma.lead.findFirst({ where: { id, workspaceId: workspace.id, ...access.where }, include: { owner: { select: { id: true, name: true } } } });
-  if (!lead) {
-    // A call saved on a placeholder lead can be moved onto the existing lead
-    // it turned out to be, and the placeholder deleted: follow the call there.
+  // A call saved on a lead it made (left blank, or just a typed name) can
+  // move onto the lead on file it turned out to be, by the email or phone it
+  // heard, and the lead it made is deleted: follow the call there.
+  const followCall = async () => {
     const moved = openCallId
       ? await prisma.phoneCall.findFirst({ where: { id: openCallId, workspaceId: workspace.id, leadId: { not: id }, lead: access.where }, select: { id: true, leadId: true } })
       : null;
     if (moved?.leadId) redirect(`/leads/${moved.leadId}?call=${moved.id}${added ? "&added=1" : ""}`);
+  };
+  if (!lead) {
+    await followCall();
     notFound();
   }
   // Before the calls: one whose write-up was cut off shows as failed, with
@@ -125,6 +129,10 @@ export default async function LeadPage({
         })
       : Promise.resolve([]),
   ]);
+
+  // The lead it made stays when something else got on it meanwhile (a to-do
+  // added while the call was written up): the call still moved.
+  if (openCallId && !calls.some((c) => c.id === openCallId)) await followCall();
 
   const processed = calls.filter((c) => c.status === "processed");
   const newest = processed.at(-1);
@@ -204,7 +212,9 @@ export default async function LeadPage({
   const inactive = leadIsInactive(lead);
   const idle = inactive && !INACTIVE_STAGES.includes(lead.pipelineStage);
   const nextStep = lead.nextStep ? [lead.nextStep, lead.nextStepAt ? formatDay(lead.nextStepAt) : null].filter(Boolean).join(" · ") : null;
-  const canCall = Boolean(lead.phone) && isTelnyxConfigured();
+  // Calls through SealMe are hidden unless switched back on; the number
+  // above stays a plain tel: link either way.
+  const canCall = Boolean(lead.phone) && phoneCallsEnabled();
   // A call still being written up shows its notes as soon as they're in; one
   // still recording shows its proposal or contract filling in.
   const writing = calls.some((c) => c.status === "processing" || onItsWay(c, "proposal") || onItsWay(c, "contract"));

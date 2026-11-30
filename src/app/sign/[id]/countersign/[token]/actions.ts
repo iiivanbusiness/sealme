@@ -9,17 +9,17 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { logAudit } from "@/lib/audit";
 import { notifyChangesRequested } from "@/lib/review";
 import { advanceSigningOrFinalize } from "@/lib/signing";
-import { countersignPageState, signPageMessage } from "../../sign-state";
+import { countersignPageState, signable, signPageMessage } from "../../sign-state";
 
 // The contract filter matching countersignPageState's "open": out for
 // signature on SealMe's own pages, and a "sent" one not past its expiry.
 // Part of the same write as the signer's own update, so a contract that
 // moved on since the page loaded isn't signed or declined anyway. A
-// proposal has nobody to sign it.
+// proposal has nobody to sign it, and nothing in the trash is signed.
 function openForCountersigning(now: Date): Prisma.ContractWhereInput {
   return {
     deliveryMethod: "sealme",
-    deal: { kind: { not: "proposal" } },
+    deal: { kind: { not: "proposal" }, trashedAt: null },
     OR: [{ status: "partially_signed" }, { status: "sent", OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] }],
   };
 }
@@ -30,7 +30,7 @@ async function notOpenResult(contractId: string, token: string, now: Date): Prom
   const signer = await prisma.contractSigner.findFirst({ where: { contractId, token }, include: { contract: { include: { deal: { include: { workspace: true } } } } } });
   if (!signer) return { error: "Not found" };
   if (signer.status !== "pending") redirect(`/sign/${contractId}/countersign/${token}`);
-  const state = countersignPageState(signer.contract, now);
+  const state = countersignPageState(signable(signer.contract), now);
   return { error: signPageMessage(state, signer.contract.deal.workspace.name) ?? "This agreement can't be signed right now. Refresh the page." };
 }
 

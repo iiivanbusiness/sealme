@@ -1,9 +1,9 @@
 // Parses a free-typed fee string (AI-extracted or hand-edited) into a number.
-// Handles both US grouping ("$2,500.00") and European grouping ("€2.500,00")
-// — a plain `replace(/,/g, "")` treats "150.000,00" (150k, European) as
+// Handles both US grouping ("$2,500.00") and European grouping ("€2.500,00"):
+// a plain `replace(/,/g, "")` treats "150.000,00" (150k, European) as
 // "150.000" -> 150, silently understating the fee by 1000x. That number
 // feeds straight into ReviewChain.minDealValue gating and the HubSpot
-// sync, so misreading the format doesn't just show a wrong label — it can
+// sync, so misreading the format doesn't just show a wrong label: it can
 // skip a required review step entirely.
 export function parseFee(feeDisplay: string): number {
   // Spaces, non-breaking spaces and apostrophes group thousands too ("5 000 €",
@@ -21,7 +21,7 @@ export function parseFee(feeDisplay: string): number {
   const lastDot = numStr.lastIndexOf(".");
 
   if (lastComma !== -1 && lastDot !== -1) {
-    // Both separators present — whichever comes last is the decimal one.
+    // Both separators present: whichever comes last is the decimal one.
     numStr = lastComma > lastDot
       ? numStr.replace(/\./g, "").replace(",", ".")
       : numStr.replace(/,/g, "");
@@ -78,20 +78,26 @@ export function feeCurrency(feeDisplay: string): string | null {
   return currency && /^[A-Z]{3}$/.test(currency) ? currency : null;
 }
 
-// Adds fees up per currency and never across currencies: "$8,500" and
-// "€2.500" stay two totals. A fee written without a currency counts in the
-// currency most of the others are written in (US dollars when none says),
-// since a team that writes "€" on some fees means euros on the rest too.
-// The group with the most fees comes first.
-export function sumByCurrency(fees: string[]): { currency: string; total: number; count: number }[] {
+// The currency each fee counts in when they're added up together: the one
+// it's written in, else the one most of the others are written in (US
+// dollars when none says), since a team that writes "€" on some fees means
+// euros on the rest too. In the same order as the fees.
+export function feeCurrencies(fees: string[]): string[] {
   const written = fees.map((fee) => writtenCurrency(fee));
   const seen = new Map<string, number>();
   for (const c of written) if (c) seen.set(c, (seen.get(c) ?? 0) + 1);
   const usual = [...seen.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "USD";
+  return written.map((c) => c ?? usual);
+}
 
+// Adds fees up per currency and never across currencies: "$8,500" and
+// "€2.500" stay two totals. A fee written without a currency counts as
+// feeCurrencies says. The group with the most fees comes first.
+export function sumByCurrency(fees: string[]): { currency: string; total: number; count: number }[] {
+  const currencies = feeCurrencies(fees);
   const groups = new Map<string, { currency: string; total: number; count: number }>();
   fees.forEach((fee, i) => {
-    const currency = written[i] ?? usual;
+    const currency = currencies[i];
     const group = groups.get(currency) ?? { currency, total: 0, count: 0 };
     group.total += parseFee(fee);
     group.count += 1;

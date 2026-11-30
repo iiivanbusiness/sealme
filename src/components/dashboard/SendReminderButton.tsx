@@ -16,7 +16,12 @@ const CONFIRM_MS = 2500;
 // themselves; that counts as the reminder too. The actions don't refresh
 // the page themselves, else the row would be gone before the confirmation
 // could be read: this does, a moment after the reminder is on the record.
-export default function SendReminderButton({ dealId, contractId, to }: { dealId: string; contractId: string; to: string | null }) {
+// compact: the small version for a narrow card (Next steps on the
+// Dashboard), with short labels. It lays out as items of the row it sits in
+// (a wrapping flex row): the button, one width whatever it says so the row
+// doesn't reflow on a click, and an error on a line of its own under the
+// row, so it never squeezes the step's title.
+export default function SendReminderButton({ dealId, contractId, to, compact = false }: { dealId: string; contractId: string; to: string | null; compact?: boolean }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [done, setDone] = useState(false);
@@ -58,6 +63,34 @@ export default function SendReminderButton({ dealId, contractId, to }: { dealId:
         });
       })
       .catch(() => setError("Couldn't copy the link. Open the proposal and copy it there"));
+  }
+
+  if (compact) {
+    // .btn's own padding and size win over utilities, so they're set inline.
+    const width = { minWidth: 78, justifyContent: "center" } as const;
+    const small = { ...width, padding: "5px 11px", fontSize: 12 };
+    return (
+      <>
+        <div className="flex-none py-2 pr-1">
+          {done ? (
+            <span className="chip chip-success" style={{ ...width, padding: "3px 9px", fontSize: 12 }} role="status">{to ? "Sent" : "Copied"}</span>
+          ) : to ? (
+            <button type="button" onClick={send} disabled={pending} className="btn btn-secondary" style={small} title={`Email ${to} a reminder`}>
+              {pending ? "Sending…" : "Remind"}
+            </button>
+          ) : (
+            <button type="button" onClick={copy} disabled={pending} className="btn btn-secondary" style={small} title="Copy the link to send it yourself">
+              Copy link
+            </button>
+          )}
+        </div>
+        {error && (
+          <span className="basis-full pb-2 pl-[26px] pr-2 text-[11.5px] leading-snug" style={{ color: "var(--warn)" }} role="alert">
+            {error}
+          </span>
+        )}
+      </>
+    );
   }
 
   return (

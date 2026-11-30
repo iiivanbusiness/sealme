@@ -11,13 +11,19 @@ import { logAudit } from "@/lib/audit";
 // says the envelope is completed, asked with the workspace's own DocuSign
 // connection. Called when DocuSign's event arrives and by the daily cron,
 // in case an event never does. Returns whether it's signed now.
+//
+// A deal in the trash is left alone, the same as an envelope a contract let
+// go of: nothing on it is signed, so DocuSign's event can't quietly make its
+// lead a client or tell the team about it. Once it's restored, the contract
+// is read again (syncRestoredContract), and the daily check takes it back.
 export async function syncDocusignContract(contractId: string): Promise<boolean> {
   const contract = await prisma.contract.findUnique({
     where: { id: contractId },
-    select: { id: true, dealId: true, status: true, deliveryMethod: true, docusignEnvelopeId: true, sentAt: true, deal: { select: { workspaceId: true, leadId: true } } },
+    select: { id: true, dealId: true, status: true, deliveryMethod: true, docusignEnvelopeId: true, sentAt: true, deal: { select: { workspaceId: true, leadId: true, trashedAt: true } } },
   });
   if (!contract?.docusignEnvelopeId) return false;
   if (contract.status === "signed") return true;
+  if (contract.deal.trashedAt) return false;
 
   const envelope = await docusignEnvelopeStatus(contract.deal.workspaceId, contract.docusignEnvelopeId);
   if (envelope.status === "declined" || envelope.status === "voided") {
@@ -156,6 +162,19 @@ export async function forgetEnvelope(contractId: string, envelopeId: string): Pr
   await prisma.contract.updateMany({ where: { id: contractId, docusignEnvelopeId: envelopeId }, data: { docusignEnvelopeId: null } });
 }
 
+// A contract just restored from the trash: whatever happened to its envelope
+// while it was there (signed, voided, declined) is read now, so the contract
+// screen shows where it really stands. Never stops the restore: a lost
+// connection is what the rep already sees in Settings, anything else is
+// reported, and the daily check reads it again.
+export async function syncRestoredContract(contractId: string): Promise<void> {
+  try {
+    await syncDocusignContract(contractId);
+  } catch (err) {
+    if (!docusignDisconnected(err)) await reportError(err, "DocuSign status after a restore from the trash", { contractId });
+  }
+}
+
 // The client signed, and that's the answer whoever finalizes it: DocuSign's
 // event or the daily check running alongside may claim it first, and a
 // finalize that fails is reported, not thrown, since the signature is real.
@@ -270,9 +289,10 @@ async function markDocusignTurnedDown(contract: { id: string; dealId: string; wo
 // leave DocuSign contracts alone: the envelope itself may still get signed.
 // And "not_signed", in case the rep's void never reached DocuSign and the
 // client signed anyway.
+// Not a deal in the trash (see syncDocusignContract).
 export async function syncPendingDocusignContracts(): Promise<number> {
   const pending = await prisma.contract.findMany({
-    where: { status: { in: ["sent", "expired", "not_signed"] }, docusignEnvelopeId: { not: null }, sentAt: { gte: new Date(Date.now() - 60 * 86_400_000) } },
+    where: { status: { in: ["sent", "expired", "not_signed"] }, docusignEnvelopeId: { not: null }, sentAt: { gte: new Date(Date.now() - 60 * 86_400_000) }, deal: { trashedAt: null } },
     select: { id: true },
     take: 200,
   });

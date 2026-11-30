@@ -41,11 +41,16 @@ export function callIsRecent(call: CallTiming, now: Date = new Date()): boolean 
 // or while a recording made on the deal itself is on or just ended. The
 // call's status matters most: a deal from Start a call leaves "processing"
 // after its first reading and has no Call rows, so the deal alone would stop
-// the page mid-call.
-export function dealIsLive(input: { status: string; calls: CallTiming[]; phoneCallStatus: string | null }, now: Date = new Date()): boolean {
+// the page mid-call. A deal made from a call also stays live a couple of
+// minutes after it was made: its action items and highlights land in the
+// background, and its call carries when the call happened, which for an
+// uploaded recording can be days ago.
+export function dealIsLive(input: { status: string; calls: CallTiming[]; phoneCallStatus: string | null; createdAt?: Date | string | null }, now: Date = new Date()): boolean {
   if (input.phoneCallStatus && LIVE_CALL_STATUSES.has(input.phoneCallStatus)) return true;
   if (input.status === "processing") return true;
   const last = input.calls[input.calls.length - 1];
+  const fromCall = Boolean(last) || input.phoneCallStatus !== null;
+  if (fromCall && input.createdAt && now.getTime() - timeOf(input.createdAt) < AFTER_CALL_MS) return true;
   if (!last) return false;
   return callIsRecent(last, now);
 }

@@ -67,7 +67,11 @@ export async function meetingPeople(workspaceId: string, visible: Prisma.LeadWhe
     },
     select: { id: true, name: true, company: true, email: true, isClient: true },
     orderBy: { updatedAt: "desc" },
-    take: 200,
+    // A couple of leads for each email and name, and never fewer than 200:
+    // a busy month on the Dashboard's calendar names hundreds of people, and
+    // a fixed cap would drop the older leads (and their Join and Start call).
+    // Still bounded, since the meetings are.
+    take: Math.max(200, 2 * (emails.length + names.length)),
   });
   return matchMeetingPeople(meetings, leads);
 }

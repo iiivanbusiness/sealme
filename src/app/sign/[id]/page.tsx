@@ -11,7 +11,7 @@ import SignForm from "@/components/SignForm";
 import ClauseChangeForm from "@/components/ClauseChangeForm";
 import DownloadContractButton from "@/components/DownloadContractButton";
 import LocalDateTime from "@/components/LocalDateTime";
-import { canCommentOnClauses, signPageMessage, signPageState } from "./sign-state";
+import { canCommentOnClauses, signable, signPageMessage, signPageState } from "./sign-state";
 
 export default async function SignPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ feedbackSent?: string }> }) {
   const { id } = await params;
@@ -24,6 +24,17 @@ export default async function SignPage({ params, searchParams }: { params: Promi
   // A proposal is read on its own page, which has nothing to sign and keeps
   // its own record of the client opening it.
   if (contract.deal.kind === "proposal") redirect(proposalPath(contract.id));
+  // The rep took it back: the client reads why, not the document (the PDF
+  // route gives nobody outside the team a document in the trash either),
+  // and opening it doesn't count as Viewed.
+  if (contract.deal.trashedAt) {
+    const message = signPageMessage(signPageState(signable(contract)), contract.deal.workspace.name);
+    return (
+      <SignShell workspace={contract.deal.workspace}>
+        <div className="card px-6 py-10 text-center text-[14px] leading-relaxed">{message}</div>
+      </SignShell>
+    );
+  }
   // What the client was sent, never the deal's terms or template as they are now.
   const agreement = await readContractText(contract);
   if (!agreement) notFound();
@@ -53,21 +64,98 @@ export default async function SignPage({ params, searchParams }: { params: Promi
   const notice = clientSigned ? null : signPageMessage(state, contract.deal.workspace.name);
 
   return (
+    <SignShell workspace={contract.deal.workspace}>
+      {feedbackSent && (
+        <div className="chip chip-success mb-6 w-full justify-start px-4 py-3 text-[13.5px]">
+          ✓ Thanks. Your feedback was sent. We&apos;ll follow up.
+        </div>
+      )}
+      {notice && (
+        <div className="chip chip-warn mb-6 w-full justify-start whitespace-normal px-4 py-3 text-[13.5px]">
+          {notice}
+        </div>
+      )}
+      {clientSigned && (
+        <div className="mb-6 flex flex-col gap-3">
+          <div className="chip chip-success px-4 py-3 text-[13.5px]">
+            ✓ Signed by {contract.signerName}{contract.signedAt && <> on <LocalDateTime iso={contract.signedAt.toISOString()} options={{ year: "numeric", month: "numeric", day: "numeric" }} /></>}
+          </div>
+          {contract.signatureImage && (
+            <div className="card inline-block w-fit px-4 py-3">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={contract.signatureImage} alt={`${contract.signerName}'s signature`} style={{ height: 60 }} />
+            </div>
+          )}
+          {contract.status === "partially_signed" && contract.signers.length > 0 && (
+            <div className="card px-4 py-3 text-[13px]" style={{ color: "var(--ink-muted)" }}>
+              Waiting on {contract.signers.filter((s) => s.status === "pending").map((s) => `${s.name} (${s.role})`).join(", ")} before this is fully complete.
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="card px-5 py-7 md:px-[46px] md:py-[42px]">
+        <div className="mb-1.5 text-[22px] font-medium" style={{ letterSpacing: "-0.6px" }}>{agreement.templateName}</div>
+        <div className="mb-7 border-b pb-[22px] text-[13.5px]" style={{ color: "var(--ink-muted)", borderColor: "var(--hairline-soft)" }}>
+          Between {agreement.agencyName} and {agreement.clientName}
+        </div>
+        {agreement.clauses.map((clause, i) => (
+          <div key={`${i}-${clause.title}`} className="mb-5 max-w-[64ch]">
+            <h3 className="mb-1.5 flex gap-2 text-[14px] font-semibold">
+              {numbers[i] && <span className="font-mono-tab font-normal" style={{ color: "var(--ink-muted)" }}>{numbers[i]}</span>}
+              {clause.title}
+            </h3>
+            <p className="whitespace-pre-line text-[14px] leading-relaxed" style={{ color: "var(--ink-muted)" }}>{clause.body}</p>
+            {canComment && (
+              <details className="mt-2">
+                <summary className="cursor-pointer text-[12px] font-medium" style={{ color: "var(--accent-blue)" }}>
+                  Request a change to this clause
+                </summary>
+                <ClauseChangeForm contractId={contract.id} clauseTitle={clause.title} requestChangeAction={requestClauseChange} />
+              </details>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {state === "open" ? (
+        <div className="card mt-5 p-6">
+          <h2 className="mb-1 text-[16px] font-medium">Review &amp; sign</h2>
+          <p className="mb-4 text-[13px]" style={{ color: "var(--ink-muted)" }}>
+            Draw your signature below and click Sign to complete this agreement.
+          </p>
+          <SignForm contractId={contract.id} signAction={signContract} />
+        </div>
+      ) : clientSigned ? (
+        <div className="mt-5 text-center text-[12px]" style={{ color: "var(--ink-muted)" }}>
+          This agreement was signed electronically
+          {contract.signedAt && <> on <LocalDateTime iso={contract.signedAt.toISOString()} options={{ year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }} /></>}.
+        </div>
+      ) : null}
+
+      <DownloadContractButton contractId={contract.id} className="btn btn-secondary mt-5 w-full justify-center" />
+    </SignShell>
+  );
+}
+
+// The workspace's header over the page's content.
+function SignShell({ workspace, children }: { workspace: { name: string; logoImage: string | null }; children: React.ReactNode }) {
+  return (
     <div className="sm-theme min-h-screen" style={{ background: "var(--canvas)" }}>
       <header className="border-b px-6 py-4" style={{ borderColor: "var(--hairline)" }}>
         <div className="mx-auto flex max-w-[720px] items-center gap-2.5">
-          {contract.deal.workspace.logoImage ? (
+          {workspace.logoImage ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={contract.deal.workspace.logoImage} alt={contract.deal.workspace.name} style={{ height: 28, maxWidth: 160, objectFit: "contain" }} />
+            <img src={workspace.logoImage} alt={workspace.name} style={{ height: 28, maxWidth: 160, objectFit: "contain" }} />
           ) : (
             <>
               <div
                 className="flex h-[30px] w-[30px] items-center justify-center rounded-[9px] font-display text-[14px] font-semibold"
                 style={{ background: "var(--primary)", color: "var(--on-primary)" }}
               >
-                {contract.deal.workspace.name.trim().charAt(0).toUpperCase() || "S"}
+                {workspace.name.trim().charAt(0).toUpperCase() || "S"}
               </div>
-              <span className="text-[14px] font-medium">{contract.deal.workspace.name}</span>
+              <span className="text-[14px] font-medium">{workspace.name}</span>
             </>
           )}
           <span style={{ color: "var(--ink-muted)" }}>·</span>
@@ -76,79 +164,7 @@ export default async function SignPage({ params, searchParams }: { params: Promi
         </div>
       </header>
 
-      <main className="mx-auto max-w-[720px] px-6 py-10">
-        {feedbackSent && (
-          <div className="chip chip-success mb-6 w-full justify-start px-4 py-3 text-[13.5px]">
-            ✓ Thanks. Your feedback was sent. We&apos;ll follow up.
-          </div>
-        )}
-        {notice && (
-          <div className="chip chip-warn mb-6 w-full justify-start whitespace-normal px-4 py-3 text-[13.5px]">
-            {notice}
-          </div>
-        )}
-        {clientSigned && (
-          <div className="mb-6 flex flex-col gap-3">
-            <div className="chip chip-success px-4 py-3 text-[13.5px]">
-              ✓ Signed by {contract.signerName}{contract.signedAt && <> on <LocalDateTime iso={contract.signedAt.toISOString()} options={{ year: "numeric", month: "numeric", day: "numeric" }} /></>}
-            </div>
-            {contract.signatureImage && (
-              <div className="card inline-block w-fit px-4 py-3">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={contract.signatureImage} alt={`${contract.signerName}'s signature`} style={{ height: 60 }} />
-              </div>
-            )}
-            {contract.status === "partially_signed" && contract.signers.length > 0 && (
-              <div className="card px-4 py-3 text-[13px]" style={{ color: "var(--ink-muted)" }}>
-                Waiting on {contract.signers.filter((s) => s.status === "pending").map((s) => `${s.name} (${s.role})`).join(", ")} before this is fully complete.
-              </div>
-            )}
-          </div>
-        )}
-
-        <div className="card px-5 py-7 md:px-[46px] md:py-[42px]">
-          <div className="mb-1.5 text-[22px] font-medium" style={{ letterSpacing: "-0.6px" }}>{agreement.templateName}</div>
-          <div className="mb-7 border-b pb-[22px] text-[13.5px]" style={{ color: "var(--ink-muted)", borderColor: "var(--hairline-soft)" }}>
-            Between {agreement.agencyName} and {agreement.clientName}
-          </div>
-          {agreement.clauses.map((clause, i) => (
-            <div key={`${i}-${clause.title}`} className="mb-5 max-w-[64ch]">
-              <h3 className="mb-1.5 flex gap-2 text-[14px] font-semibold">
-                {numbers[i] && <span className="font-mono-tab font-normal" style={{ color: "var(--ink-muted)" }}>{numbers[i]}</span>}
-                {clause.title}
-              </h3>
-              <p className="whitespace-pre-line text-[14px] leading-relaxed" style={{ color: "var(--ink-muted)" }}>{clause.body}</p>
-              {canComment && (
-                <details className="mt-2">
-                  <summary className="cursor-pointer text-[12px] font-medium" style={{ color: "var(--accent-blue)" }}>
-                    Request a change to this clause
-                  </summary>
-                  <ClauseChangeForm contractId={contract.id} clauseTitle={clause.title} requestChangeAction={requestClauseChange} />
-                </details>
-              )}
-            </div>
-          ))}
-        </div>
-
-        {state === "open" ? (
-          <div className="card mt-5 p-6">
-            <h2 className="mb-1 text-[16px] font-medium">Review &amp; sign</h2>
-            <p className="mb-4 text-[13px]" style={{ color: "var(--ink-muted)" }}>
-              Draw your signature below and click Sign to complete this agreement.
-            </p>
-            <SignForm contractId={contract.id} signAction={signContract} />
-          </div>
-        ) : clientSigned ? (
-          <div className="mt-5 text-center text-[12px]" style={{ color: "var(--ink-muted)" }}>
-            This agreement was signed electronically
-            {contract.signedAt && <> on <LocalDateTime iso={contract.signedAt.toISOString()} options={{ year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }} /></>}.
-          </div>
-        ) : null}
-
-        {/* The PDF route gives nobody outside the team a document in the
-            trash, so the button would only fail. */}
-        {!contract.deal.trashedAt && <DownloadContractButton contractId={contract.id} className="btn btn-secondary mt-5 w-full justify-center" />}
-      </main>
+      <main className="mx-auto max-w-[720px] px-6 py-10">{children}</main>
     </div>
   );
 }

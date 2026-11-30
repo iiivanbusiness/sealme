@@ -54,7 +54,7 @@ vi.mock("@/lib/review", async (importOriginal) => ({
 }));
 
 import { DOCUSIGN_NOT_CONNECTED } from "@/lib/docusign";
-import { decideReviewStep, sendForReviewTo } from "./review-actions";
+import { decideReviewStep, getReviewState, sendForReviewTo } from "./review-actions";
 
 const rep = { id: "rep", email: "rep@agency.test", role: { canManageWorkspace: false } };
 const admin = { id: "admin", email: "admin@agency.test", role: { canManageWorkspace: true } };
@@ -390,5 +390,19 @@ describe("Deciding a review step", () => {
     expect(await decide("approve")).toEqual({});
     expect(prisma.reviewStep.findFirst).toHaveBeenLastCalledWith({ where: { contractId: "k1", order: { gt: 1 }, status: "pending" }, orderBy: { order: "asc" } });
     expect(performActualSend).toHaveBeenCalledWith("k1");
+  });
+});
+
+describe("The review panel's state", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("names our counter-signers still to sign, in signing order", async () => {
+    const at = new Date("2026-11-12T11:00:00Z");
+    prisma.deal.findFirst.mockResolvedValue({
+      status: "sent",
+      contract: { status: "partially_signed", createdAt: at, sentAt: at, signedAt: at, reviewSteps: [], signers: [{ name: "Jelena Ilic" }, { name: "Petar Nikolic" }] },
+    });
+    expect(await getReviewState("d1")).toMatchObject({ contractStatus: "partially_signed", pendingSigners: ["Jelena Ilic", "Petar Nikolic"] });
+    expect(prisma.deal.findFirst.mock.calls[0][0].include.contract.include.signers).toEqual({ where: { status: "pending" }, orderBy: { order: "asc" }, select: { name: true } });
   });
 });

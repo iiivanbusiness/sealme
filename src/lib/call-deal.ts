@@ -81,6 +81,11 @@ export async function buildDealFromCall(callId: string, kind: DealKind, options:
   // The lead's client from an earlier proposal or contract, when it's still there.
   const client = lead.convertedClientId ? await prisma.client.findFirst({ where: { id: lead.convertedClientId, workspaceId: workspace.id }, select: { id: true } }) : null;
 
+  // When the call happened, not when it was written up: a proposal from an
+  // upload of last week's call reads "by Friday" from that week, and the
+  // deal shows that day.
+  const endedAt = call.durationSec ? new Date(call.startedAt.getTime() + call.durationSec * 1000) : call.endedAt && call.endedAt >= call.startedAt ? call.endedAt : call.startedAt;
+
   const made = await createDealFromTranscriptText({
     workspaceId: workspace.id,
     ownerId: owner?.id ?? null,
@@ -97,6 +102,7 @@ export async function buildDealFromCall(callId: string, kind: DealKind, options:
     clientId: client?.id ?? null,
     requireEmail: true,
     link: { leadId: lead.id, phoneCallId: call.id, kind },
+    callTime: { startedAt: call.startedAt, endedAt },
   });
 
   const now = new Date();

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { prisma, refreshLeadPipeline, stageAfterOutcome } = vi.hoisted(() => ({
+const { prisma, refreshLeadPipeline, stageAfterOutcome, notifyTasksAssigned } = vi.hoisted(() => ({
   prisma: {
     task: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
     phoneCall: { create: vi.fn() },
@@ -9,6 +9,7 @@ const { prisma, refreshLeadPipeline, stageAfterOutcome } = vi.hoisted(() => ({
   },
   refreshLeadPipeline: vi.fn(),
   stageAfterOutcome: vi.fn((): string | null => null),
+  notifyTasksAssigned: vi.fn(),
 }));
 vi.mock("@/lib/db", () => ({ prisma }));
 vi.mock("@/lib/webhook-events", () => ({
@@ -18,7 +19,7 @@ vi.mock("@/lib/webhook-events", () => ({
   dispatchMeetingsBooked: vi.fn(),
   leadChanges: (leadId: string) => ({ leadId, changed: [], previousStage: null }),
 }));
-vi.mock("@/lib/task-notify", () => ({ notifyTasksAssigned: vi.fn() }));
+vi.mock("@/lib/task-notify", () => ({ notifyTasksAssigned }));
 vi.mock("@/lib/cold-call", () => ({ stageAfterOutcome }));
 vi.mock("@/lib/webhooks", () => ({}));
 vi.mock("@/lib/error-report", () => ({ reportError: vi.fn() }));
@@ -167,5 +168,17 @@ describe("A call or meeting sent in through the API", () => {
     prisma.task.create.mockResolvedValue({ id: "t2" });
     await bookMeeting({ workspaceId: "w1", lead: lead({ pipelineStage: "contract_sent" }), rep: null, input: { date: "2026-11-20", time: null, timeZone: null, note: null, externalId: null }, actorName: "Dialer" });
     expect(refreshLeadPipeline).not.toHaveBeenCalled();
+  });
+
+  it("tells the rep about the meeting with its zone, so the time reads on their own clock", async () => {
+    const rep = { id: "u2", name: "Ana", timezone: "Europe/Belgrade" };
+    await bookMeeting({ workspaceId: "w1", lead: lead({}), rep, input: { date: "2026-11-20", time: "15:00", timeZone: "America/New_York", note: null, externalId: null }, actorName: "Dialer" });
+    expect(notifyTasksAssigned).toHaveBeenCalledWith(expect.objectContaining({ assigneeId: "u2", dueTime: "15:00", timezone: "America/New_York" }));
+
+    // Without a zone in the request the meeting is on the rep's own.
+    vi.clearAllMocks();
+    prisma.task.create.mockResolvedValue({ id: "t2" });
+    await bookMeeting({ workspaceId: "w1", lead: lead({}), rep, input: { date: "2026-11-20", time: "15:00", timeZone: null, note: null, externalId: null }, actorName: "Dialer" });
+    expect(notifyTasksAssigned).toHaveBeenCalledWith(expect.objectContaining({ timezone: "Europe/Belgrade" }));
   });
 });

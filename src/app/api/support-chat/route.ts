@@ -49,6 +49,9 @@ export async function POST(req: Request) {
   if (messages[messages.length - 1].role !== "user") {
     return NextResponse.json({ error: "Last message must be from the user" }, { status: 400 });
   }
+  // Asked from the Mac or iPhone app (the widget says so): no prices or
+  // buying, which Apple doesn't allow pointing to outside the App Store.
+  const inApp = body?.app === true;
 
   const workspace = await prisma.workspace.findUnique({
     where: { id: workspaceId },
@@ -72,7 +75,12 @@ export async function POST(req: Request) {
         "You are SealMe's support assistant, answering questions in a chat widget inside the app. " +
         "SealMe helps sales teams record calls, draft contracts from them with AI, route them for approval, " +
         "get them signed, and sync closed deals to Salesforce or HubSpot." +
-        (true ? " This workspace also uses Leads: lead lists, tasks for reps, and phone calls through SealMe that write themselves up." : "") +
+        " Every workspace also has Leads: lead lists, to-dos for reps, and each call written up on the client's lead. " +
+        "Calls come in from the SealMe desktop app, the iPhone app, an uploaded recording or a pasted transcript, or a dialer logging them through the API; " +
+        "SealMe doesn't place phone calls itself." +
+        (inApp
+          ? " This chat is open in the SealMe app for Mac or iPhone, where prices and buying aren't covered: if asked about pricing, plans or buying minutes, say that isn't something you can help with here."
+          : "") +
         "\n\n" +
         "You do not have access to this user's account, deals, contracts, or any other personal data. Never " +
         "claim to look anything up, and never ask for account details. Answer only from the product facts below. " +
@@ -83,9 +91,9 @@ export async function POST(req: Request) {
         "For navigation questions (where something is, how to get to a setting), give the exact page and section " +
         "from the navigation facts below, don't hedge with 'usually' or 'typically' when you already know the answer.\n\n" +
         "Navigation facts:\n" +
-        appNavigationText() +
+        appNavigationText({ inApp }) +
         "\n\nProduct facts:\n" +
-        faqKnowledgeText(true),
+        faqKnowledgeText(true, { inApp }),
       messages: messages.map((m) => ({ role: m.role, content: m.content })),
     });
 

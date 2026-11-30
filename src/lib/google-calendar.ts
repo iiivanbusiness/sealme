@@ -270,7 +270,7 @@ export async function syncWorkspaceCalendar(workspaceId: string): Promise<number
 
   // timeMin is about when an event ends, so the answer also has every
   // meeting already under way: one missing from it was cancelled, or moved
-  // to a time that has passed. Left alone it would stay in Coming up as Now.
+  // to a time that has passed. Left alone it would stay on the calendar as Now.
   // Its saved end can run up to MIN_MINUTES past Google's, so only one with
   // more left than that is judged, and one that's over stays. As above, a
   // cut-off answer only covers meetings that start before its last one.

@@ -1,12 +1,14 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { CALL_OUTCOMES, type CallOutcome } from "@/lib/call-outcomes";
-import { recordAiUsage } from "@/lib/ai-usage";
+import { aiUsageOf, recordAiUsage } from "@/lib/ai-usage";
 
 // Cold calls go to Haiku: they're short and only fill a handful of CRM
 // fields, so the cheapest model does the job (sales calls with contract
 // terms stay on extractDealFromTranscript).
 const MODEL = "claude-haiku-4-5";
-// Per million tokens, for the cost shown after each call.
+// Haiku's price per million tokens: what calls from before the models were
+// metered are priced at (see callCostUsd). A call's own cost is priced by
+// aiUsageOf, cached prompt tokens included.
 export const INPUT_USD_PER_MTOK = 1;
 export const OUTPUT_USD_PER_MTOK = 5;
 
@@ -50,20 +52,32 @@ const SYSTEM =
   "A pilot or trial, ongoing check-ins, sending a contract or proposal, or \"let's talk again\" without a set day is not a booked meeting; when unsure, pick interested. " +
   "Write everything in English, in plain sentences without em dashes.";
 
+// The days the model resolves "tomorrow" or "next Tuesday" from, counted
+// from the day of the call (today is a YYYY-MM-DD). Every weekday is named
+// with its date, so the model looks a day up instead of counting.
+export function nextStepCalendar(today: string): string[] {
+  const start = new Date(`${today}T00:00:00Z`);
+  const day = (i: number) => {
+    const d = new Date(start.getTime() + i * 24 * 60 * 60 * 1000);
+    return { name: d.toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" }), date: d.toISOString().slice(0, 10) };
+  };
+  const week = (from: number) => Array.from({ length: 7 }, (_, i) => day(from + i)).map((d) => `${d.name} ${d.date}`).join(", ");
+  return [
+    `Today is ${day(0).name} ${day(0).date}. Tomorrow is ${day(1).date}.`,
+    `"Next <weekday>", "this <weekday>" or just "<weekday>" means the first such day after today: ${week(1)}.`,
+    `"<weekday> after next" or "the week after" means a week later: ${week(8)}.`,
+  ];
+}
+
 export async function extractColdCall(transcript: string, lead: LeadContext, today: string): Promise<ColdCallResult> {
   // 120 s and one retry, not the SDK's 10 minutes and two: one slow or
   // overloaded call can't run past the 300 s its request gets.
   const client = new Anthropic({ timeout: 120_000, maxRetries: 1 });
   // Small models slip on weekday arithmetic ("next Tuesday" landed on a
-  // Wednesday), so the next two weeks are spelled out day by day.
-  const start = new Date(`${today}T00:00:00Z`);
-  const days = Array.from({ length: 14 }, (_, i) => {
-    const d = new Date(start.getTime() + i * 24 * 60 * 60 * 1000);
-    return `${d.toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" })} ${d.toISOString().slice(0, 10)}`;
-  });
+  // Wednesday, or a week late when said on a Wednesday), so each weekday's
+  // date is spelled out: the next one, and the one a week after.
   const context = [
-    `Today is ${days[0]}.`,
-    `The days after it: ${days.slice(1).join(", ")}. "Next <weekday>" means the first such day after today.`,
+    ...nextStepCalendar(today),
     `Prospect on file: ${lead.name}${lead.title ? `, ${lead.title}` : ""}${lead.company ? ` at ${lead.company}` : ""}`,
     `Pain points already on file: ${lead.painPoints || "none"}`,
     `Objections already on file: ${lead.objections || "none"}`,
@@ -131,8 +145,6 @@ export async function extractColdCall(transcript: string, lead: LeadContext, tod
   const outcome = (CALL_OUTCOMES as readonly string[]).includes(input.outcome ?? "") ? (input.outcome as CallOutcome) : "follow_up";
   const date = text(input.nextStepDate);
   const time = text(input.nextStepTime);
-  const inputTokens = response.usage.input_tokens;
-  const outputTokens = response.usage.output_tokens;
 
   return {
     outcome,
@@ -152,7 +164,7 @@ export async function extractColdCall(transcript: string, lead: LeadContext, tod
     nextStep: text(input.nextStep),
     nextStepDate: date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null,
     nextStepTime: time && /^([01]\d|2[0-3]):[0-5]\d$/.test(time) ? time : null,
-    usage: { inputTokens, outputTokens, costUsd: (inputTokens * INPUT_USD_PER_MTOK + outputTokens * OUTPUT_USD_PER_MTOK) / 1_000_000 },
+    usage: aiUsageOf(response),
     raw: input,
   };
 }

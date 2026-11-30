@@ -26,6 +26,18 @@ describe("Whether a deal's call is still live", () => {
     expect(dealIsLive({ status: "ready", calls: [{ startedAt: "2026-11-16T11:30:00Z", endedAt: "2026-11-16T11:57:00Z" }], phoneCallStatus: null }, now)).toBe(false);
   });
 
+  it("keeps checking a couple of minutes after a deal is made from an uploaded call from days ago", () => {
+    // The deal's call carries when the call happened; its action items land after the deal is made.
+    const oldCall = [{ startedAt: "2026-11-12T09:00:00Z", endedAt: "2026-11-12T09:30:00Z" }];
+    expect(dealIsLive({ status: "missing_info", calls: oldCall, phoneCallStatus: "processed", createdAt: "2026-11-16T11:59:00Z" }, now)).toBe(true);
+    expect(dealIsLive({ status: "missing_info", calls: oldCall, phoneCallStatus: "processed", createdAt: "2026-11-16T11:57:00Z" }, now)).toBe(false);
+    expect(dealIsLive({ status: "missing_info", calls: oldCall, phoneCallStatus: "processed" }, now)).toBe(false);
+  });
+
+  it("doesn't keep checking a fresh deal that came from no call", () => {
+    expect(dealIsLive({ status: "ready", calls: [], phoneCallStatus: null, createdAt: "2026-11-16T11:59:30Z" }, now)).toBe(false);
+  });
+
   it("stops for a recording that never got its end once nothing can add to it anymore", () => {
     // The desktop app quit mid-call: no endedAt, and its upload token ran out 4 hours in.
     expect(dealIsLive({ status: "ready", calls: [{ startedAt: "2026-11-16T07:00:00Z", endedAt: null }], phoneCallStatus: null }, now)).toBe(false);

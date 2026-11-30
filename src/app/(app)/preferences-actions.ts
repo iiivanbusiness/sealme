@@ -14,9 +14,10 @@ export async function saveTimeZone(tz: string): Promise<void> {
   await prisma.user.update({ where: { id: user.id }, data: { timezone: tz } });
 }
 
-// The "email me this list every morning" switch on Today.
+// The "email me this list every morning" switch on Next steps (/today).
 export async function setTaskDigestEmail(enabled: boolean): Promise<void> {
   const user = await currentUserWithRole();
   await prisma.user.update({ where: { id: user.id }, data: { taskDigestEmail: Boolean(enabled) } });
   revalidatePath("/dashboard");
+  revalidatePath("/today");
 }

@@ -12,7 +12,7 @@ const meeting = (o: Partial<{ id: string; clientName: string | null; attendeeEma
   durationMinutes: 30,
   ...o,
 });
-const call = (o: Partial<{ id: string; dueDate: Date; dueTime: string | null; lead: { name: string; email?: string | null } | null }> = {}) => ({
+const call = (o: Partial<{ id: string; dueDate: Date; dueTime: string | null; timezone: string; lead: { name: string; email?: string | null } | null }> = {}) => ({
   id: "t1",
   dueDate: new Date("2026-11-16T00:00:00Z"),
   dueTime: "10:00" as string | null,
@@ -50,6 +50,14 @@ describe("isSameCall", () => {
     const late = meeting({ clientName: "Dana Lee", startTime: new Date("2026-11-16T04:30:00Z") });
     expect(isSameCall(late, call({ dueDate: new Date("2026-11-15T00:00:00Z"), dueTime: "23:30" }), "America/New_York")).toBe(true);
   });
+
+  it("reads a call set in another zone on the viewer's clock", () => {
+    // 11:00 in Belgrade is 10:00 UTC in November.
+    expect(isSameCall(meeting({ clientName: "Dana Lee" }), call({ dueTime: "11:00", timezone: "Europe/Belgrade" }), tz)).toBe(true);
+    // 23:30 in New York on the 15th is 04:30 UTC on the 16th.
+    const early = meeting({ clientName: "Dana Lee", startTime: new Date("2026-11-16T04:30:00Z") });
+    expect(isSameCall(early, call({ dueDate: new Date("2026-11-15T00:00:00Z"), dueTime: "23:30", timezone: "America/New_York" }), tz)).toBe(true);
+  });
 });
 
 describe("meetingsAhead", () => {
@@ -76,6 +84,15 @@ describe("meetingsAhead", () => {
       call({ id: "late", dueDate: new Date("2026-11-12T00:00:00Z"), dueTime: null, lead: { name: "Late" } }),
     ];
     expect(meetingsAhead({ events, calls, now, tz, days: 7 })).toBe(2);
+  });
+
+  it("drops a call set in another zone once it's over on the viewer's clock", () => {
+    // 09:00 in New York is 14:00 UTC, over by 15:00; 10:00 there is 15:00 here, still on.
+    const calls = [
+      call({ id: "over", dueDate: new Date("2026-11-14T00:00:00Z"), dueTime: "09:00", timezone: "America/New_York", lead: { name: "Old" } }),
+      call({ id: "on", dueDate: new Date("2026-11-14T00:00:00Z"), dueTime: "10:00", timezone: "America/New_York", lead: { name: "On" } }),
+    ];
+    expect(meetingsAhead({ events: [], calls, now, tz, days: 7 })).toBe(1);
   });
 
   it("doesn't count a past meeting's sales call on its own", () => {

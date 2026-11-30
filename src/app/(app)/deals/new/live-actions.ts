@@ -7,7 +7,7 @@ import { prisma } from "@/lib/db";
 import { requireProspecting } from "@/lib/prospecting";
 import { leadAccess } from "@/lib/lead-visibility";
 import { leadForCall } from "@/lib/call-lead";
-import { NEW_LEAD_NAME } from "@/lib/cold-call";
+import { LEAD_FROM_NAME, NEW_LEAD_NAME, leadFromName } from "@/lib/cold-call";
 import { startLiveDeal, refreshLiveDeals } from "@/lib/live-call";
 import { refreshLeadPipeline, wentOutWhere } from "@/lib/lead-pipeline";
 import { reportError } from "@/lib/error-report";
@@ -48,6 +48,11 @@ export async function startLiveCall(formData: FormData): Promise<{ phoneCallId: 
       wantsContract,
       templateId: template?.id ?? null,
       startedAt: now,
+      // A lead made from a typed name has no email or phone yet: the call
+      // may still turn out to be with someone on file (see applyColdCall).
+      // Nothing writes extracted while the call records, so it's still
+      // there when the call is written up.
+      ...(lead.fromName ? { extracted: { [LEAD_FROM_NAME]: lead.id } } : {}),
     },
     select: { id: true },
   });
@@ -62,7 +67,6 @@ export async function startLiveCall(formData: FormData): Promise<{ phoneCallId: 
     },
   });
   await prisma.lead.update({ where: { id: lead.id }, data: { lastActivityAt: now } });
-  await prisma.workspace.update({ where: { id: workspace.id }, data: { callsUsedThisMonth: { increment: 1 } } });
 
   for (const kind of [...(wantsProposal ? (["proposal"] as const) : []), ...(wantsContract ? (["contract"] as const) : [])]) {
     await startLiveDeal(call.id, kind, { templateId: template?.id ?? null }).catch((err) => {
@@ -81,7 +85,7 @@ async function visibleCall(phoneCallId: string) {
   const [workspace, access] = await Promise.all([requireProspecting(), leadAccess()]);
   return prisma.phoneCall.findFirst({
     where: { id: phoneCallId, workspaceId: workspace.id, lead: access.where },
-    select: { id: true, workspaceId: true, status: true, startedAt: true, transcript: true, leadId: true, lead: { select: { name: true } } },
+    select: { id: true, workspaceId: true, status: true, startedAt: true, transcript: true, leadId: true, extracted: true, lead: { select: { name: true } } },
   });
 }
 
@@ -156,8 +160,8 @@ export async function createLiveDocument(phoneCallId: string, kind: DealKind): P
 
 // Discard on a live call, once the app has stopped recording: the call and
 // its words are thrown away, its token can't add to it, and a draft made on
-// it goes to the trash. A lead the call made for itself, with nothing else
-// on it, goes too.
+// it goes to the trash. A lead the call made for itself (blank or from a
+// typed name), with nothing else on it, goes too.
 export async function discardLiveCall(phoneCallId: string, token: string): Promise<void> {
   if (typeof token !== "string" || !token) return;
   const call = await visibleCall(phoneCallId);
@@ -180,12 +184,16 @@ export async function discardLiveCall(phoneCallId: string, token: string): Promi
   });
   const contractIds = drafts.flatMap((d) => (d.contract ? [d.contract.id] : []));
   await prisma.$transaction([
-    prisma.deal.updateMany({ where: { id: { in: drafts.map((d) => d.id) } }, data: { trashedAt: now } }),
+    // The same rule again in the write: a send that lands between the read
+    // above and here keeps its document out of the trash.
+    prisma.deal.updateMany({ where: { id: { in: drafts.map((d) => d.id) }, trashedAt: null, OR: [{ contract: null }, { contract: { NOT: wentOutWhere } }] }, data: { trashedAt: now } }),
     prisma.reviewStep.deleteMany({ where: { contractId: { in: contractIds }, status: "pending" } }),
     prisma.contract.updateMany({ where: { id: { in: contractIds }, status: "pending_approval" }, data: { status: "draft" } }),
   ]);
   if (call.leadId) {
-    await prisma.lead.deleteMany({ where: { id: call.leadId, name: NEW_LEAD_NAME, phoneCalls: { none: { status: { not: "discarded" } } }, tasks: { none: {} }, callIntents: { none: {} }, deals: { none: { trashedAt: null } } } });
+    // The call's own lead: the placeholder, or the one it made from a typed name.
+    const own = leadFromName(call.extracted, call.leadId) ? {} : { name: NEW_LEAD_NAME };
+    await prisma.lead.deleteMany({ where: { id: call.leadId, ...own, phoneCalls: { none: { status: { not: "discarded" } } }, tasks: { none: {} }, callIntents: { none: {} }, deals: { none: { trashedAt: null } } } });
     await refreshLeadPipeline(call.leadId);
     revalidatePath(`/leads/${call.leadId}`);
   }

@@ -1,9 +1,10 @@
-// The setup guide at the top of the Dashboard: the few things a new person
-// does first, each one click from the place it's done. Steps tick off on
-// their own once done; "look at this" steps tick off once the person has
-// opened that place from the guide (seenDone, kept in their browser). Only
-// the steps this person can do are shown, so a rep never sees "Connect
-// your CRM".
+// The setup guide: the few things a new person does first, each one click
+// from the place it's done. Its open steps come up as Next steps on the
+// Dashboard, and the whole guide opens from "Setup guide" in the menu.
+// Steps tick off on their own once done; "look at this" steps tick off once
+// the person has opened that place from the guide (seenDone, kept in their
+// browser). Only the steps this person can do are shown, so a rep never
+// sees "Connect your CRM".
 
 export type GetStartedStep = {
   id: string;
@@ -24,7 +25,7 @@ export type GetStartedInput = {
   readyDealId: string | null; // a deal whose contract can go out now
   hasCall: boolean; // this person has a written-up call
   callLeadId: string | null; // the lead their latest call is on
-  phoneCalls: boolean; // the SealMe number is set up, so a rep's phone matters
+  phoneCalls: boolean; // calls through SealMe are on (phone-calls.ts), so a rep's phone matters
   hasPhone: boolean;
   canManageWorkspace: boolean;
   crmConnected: boolean;
@@ -71,7 +72,7 @@ export function getStartedSteps(i: GetStartedInput): GetStartedStep[] {
       title: "Check your reminders",
       hint: "Next steps agreed on a call land here on their day, in the order your day happens.",
       cta: "Show me",
-      href: "/dashboard?guide=todo#todo",
+      href: "/today?guide=todo#todo",
       done: false,
       seenDone: true,
     },

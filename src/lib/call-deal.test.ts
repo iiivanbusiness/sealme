@@ -62,6 +62,10 @@ describe("A proposal or contract from a call", () => {
       transcript: "Rep: Five thousand a month, starting June?\nDana: Deal, send it over.",
       templateId: "t1",
       dealId: null,
+      // A recording of last week's call, uploaded today.
+      startedAt: new Date("2026-11-06T16:00:00Z"),
+      endedAt: null,
+      durationSec: 600,
       lead,
       user: { id: "u1", name: "Sam", email: "sam@example.com", teamId: null, deactivatedAt: null },
       // A workspace that turned "Require manual approval" off before it went away.
@@ -83,6 +87,20 @@ describe("A proposal or contract from a call", () => {
     // The rep hears it's ready to review and send, not that it went out.
     expect(createNotification).toHaveBeenCalledWith(expect.objectContaining({ userId: "u1", title: "Contract for Dana Lee is ready", body: "Review it and send it.", linkUrl: "/deals/d1" }));
     expect(sendContractReadyEmail).toHaveBeenCalledWith(expect.objectContaining({ to: "sam@example.com", subject: "Contract for Dana Lee is ready" }));
+  });
+
+  it("dates the deal's call by when the call happened, so deadlines count from that day", async () => {
+    await buildDealFromCall("call1", "proposal");
+    expect(createDealFromTranscriptText.mock.calls[0][0].callTime).toEqual({ startedAt: new Date("2026-11-06T16:00:00Z"), endedAt: new Date("2026-11-06T16:10:00Z") });
+
+    // No length known: the end it has, else when it started.
+    const call = await prisma.phoneCall.findUniqueOrThrow();
+    prisma.phoneCall.findUniqueOrThrow.mockResolvedValue({ ...call, durationSec: null, endedAt: new Date("2026-11-06T16:20:00Z") });
+    await buildDealFromCall("call1", "proposal");
+    expect(createDealFromTranscriptText.mock.calls[1][0].callTime).toEqual({ startedAt: new Date("2026-11-06T16:00:00Z"), endedAt: new Date("2026-11-06T16:20:00Z") });
+    prisma.phoneCall.findUniqueOrThrow.mockResolvedValue({ ...call, durationSec: null, endedAt: null });
+    await buildDealFromCall("call1", "proposal");
+    expect(createDealFromTranscriptText.mock.calls[2][0].callTime).toEqual({ startedAt: new Date("2026-11-06T16:00:00Z"), endedAt: new Date("2026-11-06T16:00:00Z") });
   });
 
   it("waits on the details a call missed, and tells nobody when the rep asked for it on the lead", async () => {

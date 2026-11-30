@@ -8,6 +8,8 @@ import { leadAccess } from "@/lib/lead-visibility";
 import { isExtractionConfigured } from "@/lib/extract-deal";
 import { dropRecording, runCallProcessing } from "@/lib/call-inbox";
 import { cookieTimeZone } from "@/lib/viewer-time";
+import { isValidTimeZone } from "@/lib/tasks";
+import { plausibleCallTime } from "@/lib/call-time";
 import { NEW_LEAD_NAME } from "@/lib/cold-call";
 
 const MAX_CHARS = 100_000;
@@ -26,13 +28,17 @@ async function callScope() {
 }
 
 // A recording uploaded on the Calls page, already transcribed in the
-// browser, lands in the inbox like a phone call would.
-export async function addUploadedCall(input: { transcript: string; seconds: number }): Promise<void> {
+// browser, lands in the inbox like a phone call would. startedAt is when the
+// call happened, guessed from the file on the browser; nobody can fix that
+// by hand, so one that can't be right is now instead of an error.
+export async function addUploadedCall(input: { transcript: string; seconds: number; startedAt?: string }): Promise<void> {
   const { workspace, access } = await callScope();
   const transcript = typeof input.transcript === "string" ? input.transcript.trim() : "";
   if (!transcript) throw new Error("That recording has no transcript");
   if (transcript.length > MAX_CHARS) throw new Error("That recording is too long. Upload one call at a time");
   const seconds = Number.isFinite(input.seconds) && input.seconds > 0 ? Math.round(input.seconds) : null;
+  const now = Date.now();
+  const startedAt = plausibleCallTime(input.startedAt, now) ?? new Date(now);
 
   await prisma.phoneCall.create({
     data: {
@@ -43,21 +49,24 @@ export async function addUploadedCall(input: { transcript: string; seconds: numb
       transcript,
       durationSec: seconds,
       sttSeconds: seconds,
+      startedAt,
     },
   });
   revalidatePath("/calls");
 }
 
 // "Process": ties the call to a lead, then the work happens in the
-// background (see runCallProcessing). The mode says what to make of it:
-// "notes" is notes only, "sales" is notes and a contract, and without one
-// SealMe works out whether it was a cold or a sales call ("Process anyway"
-// keeps the one already worked out). leadId "new" makes a lead that the
-// call then names. Also retries a failed call.
-export async function processCall(callId: string, input: { leadId: string; mode?: string; templateId?: string | null; force?: boolean }): Promise<void> {
+// background (see runCallProcessing). The call always gets notes. The mode
+// is the inbox's pick for the contract: "notes" is no contract, "sales" is
+// notes and a contract ("cold" from an older call means notes only too).
+// Without a pick the call keeps what it asked for. A proposal asked for at
+// Start a call, and the template the call was started with, are kept either
+// way: "Process again" never drops what the rep asked for. leadId "new"
+// makes a lead that the call then names. Also retries a failed call.
+export async function processCall(callId: string, input: { leadId: string; mode?: string; force?: boolean }): Promise<void> {
   const { workspace, access, callWhere } = await callScope();
   if (!isExtractionConfigured()) throw new Error("Call processing isn't set up");
-  const mode = input.mode === "cold" || input.mode === "sales" || input.mode === "notes" ? input.mode : "auto";
+  const picked = input.mode === "cold" || input.mode === "sales" || input.mode === "notes" ? input.mode : null;
 
   // A lead can have any number of calls, proposals and contracts: a new
   // one is named by the call, and a client's call stacks under the client.
@@ -67,38 +76,29 @@ export async function processCall(callId: string, input: { leadId: string; mode?
       : await prisma.lead.findFirst({ where: { id: input.leadId, workspaceId: workspace.id, AND: [access.where] }, select: { id: true } });
   if (!lead) throw new Error("Pick a lead for this call");
 
-  let templateId: string | null = null;
-  if (mode === "sales" && input.templateId) {
-    // A sales call's template is the contract it makes.
-    const template = await prisma.contractTemplate.findFirst({ where: { id: input.templateId, workspaceId: workspace.id, kind: { not: "proposal" } }, select: { id: true } });
-    if (!template) throw new Error("That template isn't in this workspace");
-    templateId = template.id;
-  }
-
   // "Process again" on notes that couldn't be written up: written up
-  // whatever its length or voices, the way the Notes page sends it in the
-  // first place (see saveNotesCall), so one voice in the room doesn't get it
-  // set aside this time round. A phone or dialer call still gets the
-  // voicemail check its first pass had.
-  const before = await prisma.phoneCall.findFirst({ where: { ...callWhere, id: callId }, select: { status: true, mode: true, source: true } });
-  const force = input.force || (mode === "notes" && before?.mode === "notes" && before.status === "failed" && NOTES_SOURCES.has(before.source));
+  // whatever its length or voices, the way Start a call sends it in the
+  // first place (see saveCall in deals/new), so one voice in the room
+  // doesn't get it set aside this time round. A phone or dialer call still
+  // gets the voicemail check its first pass had.
+  const before = await prisma.phoneCall.findFirst({ where: { ...callWhere, id: callId }, select: { status: true, mode: true, source: true, user: { select: { timezone: true } } } });
+  const force = input.force || (before?.mode === "notes" && before.status === "failed" && NOTES_SOURCES.has(before.source));
 
+  // Notes calls keep their mode, which is what tells them apart on a try
+  // again: what they make is up to the ticks alone.
+  const contract = picked ? { wantsContract: picked === "sales", ...(before?.mode === "notes" ? {} : { mode: picked }) } : {};
   const allowed = input.force ? ["pending", "failed", "skipped"] : ["pending", "failed"];
-  // What gets made is what the inbox says now: notes only, or notes and a
-  // contract. The call keeps what Start a call asked for only when SealMe
-  // sorts it out again.
   const { count } = await prisma.phoneCall.updateMany({
     where: { ...callWhere, id: callId, status: { in: allowed } },
-    data: {
-      status: "processing",
-      leadId: lead.id,
-      mode,
-      ...(mode === "auto" ? {} : { templateId, wantsProposal: false, wantsContract: mode === "sales" }),
-    },
+    data: { status: "processing", leadId: lead.id, ...contract },
   });
   if (count === 0) throw new Error("That call was already handled");
 
-  const timeZone = await cookieTimeZone();
+  // What was said on the call ("next Tuesday") is read on the rep's clock,
+  // whoever clicks Process: a manager elsewhere still gets the rep's days.
+  // A call with no rep, or no saved zone, goes by the clicker's.
+  const repZone = before?.user?.timezone;
+  const timeZone = repZone && isValidTimeZone(repZone) ? repZone : await cookieTimeZone();
   after(() => runCallProcessing(callId, timeZone, { force }));
   revalidatePath("/calls");
 }

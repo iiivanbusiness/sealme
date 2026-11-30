@@ -15,7 +15,10 @@ type PendingCall = {
   // A phone call is transcribed only when it's processed.
   awaitingTranscript: boolean;
   leadId: string | null;
-  mode: string; // cold | sales when already known, else SealMe decides
+  // What the call asked for: Start a call's ticks, "Notes and contract"
+  // picked here before, the API's kind sales.
+  wantsProposal: boolean;
+  wantsContract: boolean;
 };
 
 const PREVIEW_LINES = 4;
@@ -23,8 +26,10 @@ const MATCHES_SHOWN = 8;
 
 // One call in the Calls inbox: say what it should become (notes only, or
 // notes and a contract), pick who it was with (or let the call make a new
-// lead), then Process or Discard. notesOnly (the iPhone app, which has no
-// contracts) leaves out the choice.
+// lead), then Process or Discard. The choice starts at what the call asked
+// for, and a proposal it asked for is made either way, so "Process again"
+// never drops anything. notesOnly (the iPhone app, which has no contracts)
+// leaves out the choice, so the call gets what it asked for.
 export default function PendingCallCard({
   call,
   leads,
@@ -39,11 +44,10 @@ export default function PendingCallCard({
   notesOnly?: boolean;
 }) {
   const router = useRouter();
-  const wantsContract = call.mode === "sales" && !notesOnly;
   // SealMe finds the client's lead from the call by default.
   const [leadId, setLeadId] = useState(call.leadId ?? "new");
   // Most calls only need notes; a contract is the exception.
-  const [need, setNeed] = useState<"notes" | "contract">(wantsContract ? "contract" : "notes");
+  const [need, setNeed] = useState<"notes" | "contract">(call.wantsContract ? "contract" : "notes");
   const isNew = leadId === "new";
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
@@ -203,7 +207,13 @@ export default function PendingCallCard({
             {!leadId && <span className="text-[12px]" style={{ color: "var(--ink-muted)" }}>Pick the lead, or make a new one from the call.</span>}
             {leadId && (
               <span className="text-[12px]" style={{ color: "var(--ink-muted)" }}>
-                {need === "notes" ? `SealMe writes the notes on the lead and sets up the next step.${notesOnly ? "" : " No contract."}` : "SealMe writes the notes and drafts the contract for you to check."}
+                {notesOnly
+                  ? "SealMe writes the notes on the lead and sets up the next step."
+                  : need === "notes"
+                    ? call.wantsProposal
+                      ? "SealMe writes the notes and drafts the proposal you asked for. No contract."
+                      : "SealMe writes the notes on the lead and sets up the next step. No contract."
+                    : `SealMe writes the notes and drafts the ${call.wantsProposal ? "proposal and contract" : "contract"} for you to check.`}
               </span>
             )}
           </div>

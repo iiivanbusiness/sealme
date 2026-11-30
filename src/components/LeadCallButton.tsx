@@ -29,9 +29,10 @@ const PHONE_ICON = (
 // Call a lead with SealMe on the line. With a verified number, one tap and
 // SealMe rings the rep, then the client. Without one, the tap gets a tel:
 // link ready (phones never block those) to call the SealMe number, and the
-// rep adds the client and merges. Nobody picks cold or sales: SealMe tells
-// from the call. When SealMe may not record this lead, the client is
-// dialed directly and the rep is told why.
+// rep adds the client and merges. Nobody picks anything: the call gets
+// notes once it's over, never a contract on its own. When SealMe may not
+// record this lead, the client is dialed directly and the rep is told why.
+// Only shown while calls through SealMe are on (see phone-calls.ts).
 //   card     the Call box on a lead
 //   compact  one button, for a Today row
 //   hero     the big white button on Today's dark Next up card

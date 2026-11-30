@@ -1,35 +1,47 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { prisma } from "@/lib/db";
 import { recordAiUsage } from "@/lib/ai-usage";
+import { nextStepCalendar } from "@/lib/extract-cold-call";
+import { isValidTimeZone } from "@/lib/tasks";
+import { dayInZone } from "@/lib/viewer-time";
 
-// Runs once, right when a call finishes — pulls out commitments made on the
+// Runs once, right when a call finishes and pulls out commitments made on the
 // call that AREN'T deal terms: "I'll send the proposal by Friday", "you
 // need to sign off on the brief". Reads only this one call's own transcript
 // (not the deal's running liveTranscript), so it's safe to call exactly
 // once per call with no risk of the same commitment reappearing on a later
 // pass. Best-effort: callers wrap this in try/catch.
 export async function extractActionItems(callId: string): Promise<void> {
-  const call = await prisma.call.findUnique({ where: { id: callId } });
+  const call = await prisma.call.findUnique({
+    where: { id: callId },
+    include: { deal: { select: { owner: { select: { timezone: true } } } } },
+  });
   if (!call || !call.transcript.trim()) return;
 
   // 120 s and one retry, not the SDK's 10 minutes and two: one slow or
   // overloaded call can't run past the 300 s its request gets.
   const client = new Anthropic({ timeout: 120_000, maxRetries: 1 });
-  const referenceDate = (call.endedAt ?? call.startedAt).toISOString().slice(0, 10);
+  // "By Friday" counts from the day the call started on the deal owner's
+  // clock, not in UTC: 6:30 PM on Thursday in Los Angeles is already Friday
+  // in UTC. Each weekday's date is spelled out, so the model looks a day up
+  // instead of counting. UTC when the owner's zone isn't known.
+  const ownerZone = call.deal.owner?.timezone;
+  const callDay = dayInZone(call.startedAt, ownerZone && isValidTimeZone(ownerZone) ? ownerZone : "UTC");
 
   const response = await client.messages.create({
     model: "claude-sonnet-5",
     max_tokens: 4096,
     system:
       "You read a raw call transcript between an agency (\"we\"/\"I\"/\"us\") and a client, and pull out concrete " +
-      "commitments made during the call that are NOT the deal terms themselves (price, service, contract length). " +
+      "commitments made during the call that are NOT the deal terms themselves (price, service, contract length), " +
       "things like \"I'll send the proposal by Friday\" or \"you need to approve the brief\". Only report an item " +
       "if someone actually committed to it on the call. Never invent one. Quote the exact transcript sentence for each. " +
-      `Today's reference date for resolving relative deadlines ("by Friday", "next week") is ${referenceDate}, the day of this call.`,
+      "Resolve relative deadlines (\"by Friday\", \"next week\") with the calendar given before the transcript, " +
+      "whose today is the day of this call.",
     messages: [
       {
         role: "user",
-        content: `Call transcript:\n\n${call.transcript}`,
+        content: `${nextStepCalendar(callDay).join("\n")}\n\nCall transcript:\n\n${call.transcript}`,
       },
     ],
     tools: [

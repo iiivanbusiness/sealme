@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import { sendTaskDigestEmail, taskDigestEmail, type TaskDigestItem } from "@/lib/email";
-import { isValidTimeZone, TASK_TYPE_LABEL } from "@/lib/tasks";
+import { dueOnDays, isValidTimeZone, TASK_TYPE_LABEL, taskOnClock } from "@/lib/tasks";
 import { dayInZone } from "@/lib/viewer-time";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -20,7 +20,8 @@ const PLURAL: Record<string, [string, string]> = {
 // due on their day. Runs from the daily cron (09:00 UTC, early morning in
 // the US). Where it's already evening when the cron runs (Hawaii, say),
 // the email covers tomorrow instead. taskDigestSentOn stops a second send
-// for the same day.
+// for the same day. Days and times are on the recipient's clock: a call
+// set for 14:00 in New York reads 11:00 for a rep in Los Angeles.
 export async function runTaskDigest(options: { workspaceId?: string } = {}): Promise<{ checked: number; sent: number }> {
   const now = new Date();
   const users = await prisma.user.findMany({
@@ -28,7 +29,8 @@ export async function runTaskDigest(options: { workspaceId?: string } = {}): Pro
       deactivatedAt: null,
       taskDigestEmail: true,
       ...(options.workspaceId ? { workspaceId: options.workspaceId } : {}),
-      assignedTasks: { some: { status: "open", dueDate: { lte: new Date(now.getTime() + 2 * DAY_MS) } } },
+      // Wide enough for a timed task set in a zone ahead of theirs (dueOnDays).
+      assignedTasks: { some: { status: "open", dueDate: { lte: new Date(now.getTime() + 4 * DAY_MS) } } },
     },
     select: { id: true, name: true, email: true, timezone: true, taskDigestSentOn: true, assignedTasks: { take: 1, orderBy: { createdAt: "desc" }, select: { timezone: true } } },
   });
@@ -44,15 +46,16 @@ export async function runTaskDigest(options: { workspaceId?: string } = {}): Pro
       if (user.taskDigestSentOn === day) continue;
       const dayDate = new Date(`${day}T00:00:00Z`);
 
-      const tasks = await prisma.task.findMany({
-        where: { assigneeId: user.id, status: "open", dueDate: { lte: dayDate } },
-        select: { type: true, dueDate: true, dueTime: true, priority: true, lead: { select: { name: true, company: true } } },
+      const saved = await prisma.task.findMany({
+        where: { assigneeId: user.id, status: "open", ...dueOnDays({ lt: new Date(dayDate.getTime() + DAY_MS) }) },
+        select: { type: true, dueDate: true, dueTime: true, timezone: true, priority: true, lead: { select: { name: true, company: true } } },
         orderBy: [{ dueDate: "asc" }, { dueTime: "asc" }],
         take: 500,
       });
+      const tasks = saved.map((t) => taskOnClock(t, tz)).filter((t) => t.dueDate <= dayDate);
       if (tasks.length === 0) continue;
 
-      const overdue = tasks.filter((t) => t.dueDate < dayDate);
+      const overdue = tasks.filter((t) => t.dueDate < dayDate).sort((a, b) => a.dueDate.getTime() - b.dueDate.getTime() || (a.dueTime ?? "99:99").localeCompare(b.dueTime ?? "99:99"));
       const onDay = tasks
         .filter((t) => t.dueDate.getTime() === dayDate.getTime())
         .sort((a, b) => (a.dueTime ?? "99:99").localeCompare(b.dueTime ?? "99:99") || (PRIORITY_RANK[a.priority] ?? 2) - (PRIORITY_RANK[b.priority] ?? 2));
@@ -78,7 +81,7 @@ export async function runTaskDigest(options: { workspaceId?: string } = {}): Pro
           overdueCount: overdue.length,
           items,
           moreCount: Math.max(0, tasks.length - MAX_ROWS),
-          todayUrl: `${process.env.NEXT_PUBLIC_APP_URL ?? ""}/dashboard`,
+          todayUrl: `${process.env.NEXT_PUBLIC_APP_URL ?? ""}/today`,
         }),
       );
       await prisma.user.update({ where: { id: user.id }, data: { taskDigestSentOn: day } });

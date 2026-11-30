@@ -2,7 +2,11 @@
 // many there are: the one thing to do next, what's set for a time (few, by
 // nature), the cold calls as a queue (one row, however many), and the rest
 // (follow-ups and other to-dos). Late work and what's done are counted and
-// opened on demand. Pure, so the sorting can be tested.
+// opened on demand. Times are read on the viewer's clock (taskOnClock), so
+// a call set for 14:00 in New York is at 11:00 for a rep in Los Angeles.
+// Pure, so the sorting can be tested.
+
+import { taskOnClock } from "@/lib/tasks";
 
 export type TodoPerson = { id: string; name: string };
 
@@ -12,6 +16,7 @@ export type TodoTask = {
   status: string;
   dueDate: Date; // the day, at UTC midnight
   dueTime: string | null; // HH:mm
+  timezone: string; // the zone dueTime was set in
   priority: string;
   note: string | null;
   completedAt: Date | null;
@@ -42,8 +47,9 @@ export function clockIn(date: Date, tz: string): string {
 // one is always the top of the queue.
 export function planDay(o: { open: TodoTask[]; now: Date; today: string; tz: string; queueMode?: boolean }): DayPlan {
   const todayDate = new Date(`${o.today}T00:00:00Z`).getTime();
-  const late = o.open.filter((t) => t.dueDate.getTime() < todayDate).sort(byDue);
-  const today = o.open.filter((t) => t.dueDate.getTime() === todayDate);
+  const open = o.open.map((t) => taskOnClock(t, o.tz));
+  const late = open.filter((t) => t.dueDate.getTime() < todayDate).sort(byDue);
+  const today = open.filter((t) => t.dueDate.getTime() === todayDate);
   const scheduled = today.filter((t) => t.dueTime).sort((a, b) => a.dueTime!.localeCompare(b.dueTime!));
   const queue = today.filter((t) => !t.dueTime && t.type === "cold_call").sort((a, b) => byPriority(a, b) || byCreated(a, b));
   const other = today.filter((t) => !t.dueTime && t.type !== "cold_call").sort((a, b) => byPriority(a, b) || byCreated(a, b));

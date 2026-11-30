@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // A tiny in-memory workspace: the to-dos, meetings and people todaySection
 // asks the database for, filtered the way its queries say.
-type Task = { id: string; assigneeId: string; type: string; status: string; dueDate: Date; dueTime: string | null; lead: { id: string; name: string; email: string | null } | null };
+type Task = { id: string; assigneeId: string; type: string; status: string; dueDate: Date; dueTime: string | null; timezone: string; lead: { id: string; name: string; email: string | null; phone?: string | null } | null };
 type Range = Date | { lt?: Date; gte?: Date } | undefined;
+type Where = { assigneeId?: string; status?: string | { in: string[] }; type?: string; dueDate?: Range; dueTime?: null | { not: null }; OR?: Where[] };
 const { prisma, db } = vi.hoisted(() => {
   const db = {
     members: [] as { id: string; name: string }[],
@@ -12,12 +13,14 @@ const { prisma, db } = vi.hoisted(() => {
   };
   const inRange = (v: Date, r: Range) =>
     !r || (r instanceof Date ? v.getTime() === r.getTime() : (!r.gte || v >= r.gte) && (!r.lt || v < r.lt));
-  const matches = (t: Task, w: { assigneeId?: string; status?: string | { in: string[] }; type?: string; dueDate?: Range }) =>
+  const matches = (t: Task, w: Where): boolean =>
     (!w.assigneeId || t.assigneeId === w.assigneeId) &&
     (!w.status || (typeof w.status === "string" ? t.status === w.status : w.status.in.includes(t.status))) &&
     (!w.type || t.type === w.type) &&
-    inRange(t.dueDate, w.dueDate);
-  const full = (t: Task) => ({ ...t, priority: "normal", note: null, completedAt: null, createdAt: new Date("2026-11-01T00:00:00Z"), assignee: { id: t.assigneeId, name: "X" }, createdBy: null, lead: t.lead && { ...t.lead, company: null, campaign: null, phone: null } });
+    inRange(t.dueDate, w.dueDate) &&
+    (w.dueTime === undefined || (w.dueTime === null ? t.dueTime === null : t.dueTime !== null)) &&
+    (!w.OR || w.OR.some((o) => matches(t, o)));
+  const full = (t: Task) => ({ ...t, priority: "normal", note: null, completedAt: null, createdAt: new Date("2026-11-01T00:00:00Z"), assignee: { id: t.assigneeId, name: "X" }, createdBy: null, lead: t.lead && { company: null, campaign: null, phone: null, ...t.lead } });
   return {
     db,
     prisma: {
@@ -29,14 +32,14 @@ const { prisma, db } = vi.hoisted(() => {
         findMany: vi.fn(async ({ where }) => db.tasks.filter((t) => matches(t, where)).map(full)),
         findFirst: vi.fn(async ({ where }) => db.tasks.filter((t) => matches(t, where)).map(full)[0] ?? null),
         count: vi.fn(async ({ where }) => db.tasks.filter((t) => matches(t, where)).length),
-        groupBy: vi.fn(async ({ by, where }) => {
-          const groups = new Map<string, { key: unknown; n: number }>();
+        groupBy: vi.fn(async ({ by, where }: { by: string[]; where: Where }) => {
+          const groups = new Map<string, { fields: Record<string, unknown>; n: number }>();
           for (const t of db.tasks.filter((t) => matches(t, where))) {
-            const key = (t as Record<string, unknown>)[by[0]];
-            const id = key instanceof Date ? key.toISOString() : String(key);
-            groups.set(id, { key, n: (groups.get(id)?.n ?? 0) + 1 });
+            const fields = Object.fromEntries(by.map((f) => [f, (t as Record<string, unknown>)[f]]));
+            const id = by.map((f) => (fields[f] instanceof Date ? (fields[f] as Date).toISOString() : String(fields[f]))).join("|");
+            groups.set(id, { fields, n: (groups.get(id)?.n ?? 0) + 1 });
           }
-          return [...groups.values()].map((g) => ({ [by[0]]: g.key, _count: { _all: g.n } }));
+          return [...groups.values()].map((g) => ({ ...g.fields, _count: { _all: g.n } }));
         }),
       },
     },
@@ -54,10 +57,19 @@ import { todaySection } from "./today";
 const me = { id: "u1", name: "Ana Smith", taskDigestEmail: false };
 const day = (d: string) => new Date(`${d}T00:00:00Z`);
 let n = 0;
-const task = (o: Partial<Task>): Task => ({ id: `t${++n}`, assigneeId: "u1", type: "follow_up", status: "open", dueDate: day("2026-11-14"), dueTime: null, lead: { id: "l1", name: "Dana Lee", email: "dana@northgate.io" }, ...o });
-const run = async (o: { view?: string; canAssign: boolean }) => {
-  const out = await todaySection({ workspaceId: "w1", me, tz: "UTC", view: o.view, queue: false, canAssign: o.canAssign });
-  return { sentence: out.sentence, props: out.block.props as { view: { kind: string; late?: { count: number } }; canAssign: boolean } };
+const task = (o: Partial<Task>): Task => ({ id: `t${++n}`, assigneeId: "u1", type: "follow_up", status: "open", dueDate: day("2026-11-14"), dueTime: null, timezone: "UTC", lead: { id: "l1", name: "Dana Lee", email: "dana@northgate.io" }, ...o });
+type Row = { time: string | null; title: string; call?: { leadId: string } | null };
+type View = {
+  kind: string;
+  next?: Row | null;
+  scheduled?: Row[];
+  late?: { count: number; rows: Row[] };
+  days?: { key: string; count: number; items: { time: string; title: string }[] }[];
+  people?: { id: string; total: number; late: number; next: string | null }[];
+};
+const run = async (o: { view?: string; canAssign: boolean; tz?: string }) => {
+  const out = await todaySection({ workspaceId: "w1", me, tz: o.tz ?? "UTC", view: o.view, queue: false, canAssign: o.canAssign });
+  return { sentence: out.sentence, props: out.block.props as { view: View; canAssign: boolean } };
 };
 
 describe("Reminders and the day's sentence", () => {
@@ -115,6 +127,68 @@ describe("Reminders and the day's sentence", () => {
     const { sentence, props } = await run({ canAssign: true });
     expect(props.view.kind).toBe("team");
     expect(sentence).toContain("2 meetings in the next 7 days");
+  });
+
+  describe("to-dos set in another timezone", () => {
+    // 15:00 UTC is 07:00 in Los Angeles, still Saturday the 14th there.
+    const tz = "America/Los_Angeles";
+
+    it("shows them at the viewer's time and on the viewer's day", async () => {
+      db.tasks = [
+        // 14:00 in New York is 11:00 in Los Angeles.
+        task({ type: "sales_call", dueTime: "14:00", timezone: "America/New_York" }),
+        // 01:00 on the 15th in Tokyo is 08:00 on the 14th in Los Angeles.
+        task({ dueDate: day("2026-11-15"), dueTime: "01:00", timezone: "Asia/Tokyo", lead: { id: "l2", name: "Kim Park", email: null } }),
+        // One with no time stays on its own day.
+        task({ dueDate: day("2026-11-15"), lead: { id: "l3", name: "Sam Ortiz", email: null } }),
+      ];
+      const { sentence, props } = await run({ canAssign: false, tz });
+      expect(sentence).toContain("2 to-dos left today");
+      expect(props.view.next).toMatchObject({ time: "08:00", title: "Follow up with Kim Park" });
+      expect(props.view.scheduled?.map((r) => r.time)).toEqual(["11:00"]);
+      expect(props.view.days?.map((d) => [d.key, d.count])).toEqual([["2026-11-15", 1]]);
+    });
+
+    it("counts one as late by the viewer's day, though it was set for today", async () => {
+      // 01:00 on the 14th in Tokyo is 08:00 on the 13th in Los Angeles.
+      db.tasks = [task({ dueTime: "01:00", timezone: "Asia/Tokyo" })];
+      const { sentence, props } = await run({ canAssign: false, tz });
+      expect(sentence).toContain("1 late");
+      expect(sentence).toContain("Nothing left today");
+      expect(props.view.late?.rows.map((r) => r.time)).toEqual(["Yesterday 08:00"]);
+    });
+
+    it("gives the team view and the viewer's sentence the same days and times", async () => {
+      db.members = [{ id: "u1", name: "Ana Smith" }, { id: "u2", name: "Bo Diaz" }];
+      db.tasks = [
+        task({ assigneeId: "u2", type: "sales_call", dueTime: "14:00", timezone: "America/New_York" }),
+        task({ assigneeId: "u2", type: "sales_call", dueTime: "01:00", timezone: "Asia/Tokyo" }),
+        task({ assigneeId: "u1", dueDate: day("2026-11-15"), dueTime: "01:00", timezone: "Asia/Tokyo" }),
+      ];
+      const { sentence, props } = await run({ canAssign: true, tz });
+      expect(props.view.kind).toBe("team");
+      expect(props.view.people?.find((p) => p.id === "u2")).toMatchObject({ total: 1, late: 1, next: "11:00 Sales call: Dana Lee" });
+      expect(sentence).toContain("1 to-do left today");
+    });
+  });
+
+  it("gives a call to-do a Call button only while calls through SealMe are on", async () => {
+    db.tasks = [task({ type: "cold_call", lead: { id: "l1", name: "Dana Lee", email: null, phone: "+15125550100" } })];
+    const callRow = async () => {
+      const { view } = (await run({ canAssign: false })).props;
+      return [view.next, ...(view.scheduled ?? []), ...(view.late?.rows ?? [])].find((r) => r?.title === "Call Dana Lee");
+    };
+    try {
+      // The Telnyx keys are set in production; the switch is what decides.
+      vi.stubEnv("TELNYX_API_KEY", "KEY_test");
+      vi.stubEnv("TELNYX_PUBLIC_KEY", "pub_test");
+      vi.stubEnv("PHONE_CALLS_ENABLED", undefined);
+      expect(await callRow()).toMatchObject({ call: null });
+      vi.stubEnv("PHONE_CALLS_ENABLED", "1");
+      expect(await callRow()).toMatchObject({ call: { leadId: "l1" } });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("gives a rep their sales calls, without reading the workspace calendar", async () => {

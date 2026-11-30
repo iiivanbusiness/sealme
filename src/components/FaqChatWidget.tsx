@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { faqCategoriesFor } from "@/lib/faq-content";
+import { inDesktopApp, inMobileApp } from "@/lib/native-shell";
 
 type FaqMessage = { role: "assistant" | "user"; text: string };
 type AiMessage = { role: "assistant" | "user"; text: string };
@@ -10,6 +11,13 @@ type VoiceStatus = "idle" | "recording" | "transcribing";
 
 const FAQ_GREETING = "Hi! What do you need help with?";
 const AI_GREETING = "Ask me anything about SealMe. I can't see your account or deals, just how the product works.";
+
+// The Mac and iPhone apps: no prices or buying, in the FAQ or the AI's
+// answers (Apple doesn't allow pointing to purchases outside the App Store).
+// The server can't tell the desktop app apart, so this is read in the page,
+// and taken as an app until it's known (the panel is closed until then).
+const noSubscription = () => () => {};
+const inNativeApp = () => inDesktopApp() || inMobileApp();
 
 // Two independent chat modes sharing one floating widget: a canned FAQ
 // (zero cost, no AI call) and a freeform AI chat backed by /api/support-chat,
@@ -29,8 +37,9 @@ const AI_GREETING = "Ask me anything about SealMe. I can't see your account or d
 // lets it through to native scrolling when the pointer is genuinely over a
 // scrollable region that isn't already at the boundary in that direction.
 export default function FaqChatWidget({ prospecting = false }: { prospecting?: boolean }) {
-  // Leads and phone questions only where Leads is turned on.
-  const categories = faqCategoriesFor(prospecting);
+  const inApp = useSyncExternalStore(noSubscription, inNativeApp, () => true);
+  // Leads and call questions only where Leads is turned on.
+  const categories = faqCategoriesFor(prospecting, { inApp });
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<Mode>("faq");
   const panelRef = useRef<HTMLDivElement>(null);
@@ -88,7 +97,7 @@ export default function FaqChatWidget({ prospecting = false }: { prospecting?: b
       const res = await fetch("/api/support-chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: nextMessages.map((m) => ({ role: m.role, content: m.text })) }),
+        body: JSON.stringify({ messages: nextMessages.map((m) => ({ role: m.role, content: m.text })), app: inApp }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error ?? "Something went wrong");

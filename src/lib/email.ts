@@ -59,7 +59,7 @@ export async function sendContractEmail(options: {
   if (error) throw new Error(error.message);
 }
 
-// Sent to a counter-signer once it's their turn in the routing order — the
+// Sent to a counter-signer once it's their turn in the routing order: the
 // client (and any earlier counter-signer) already signed, this person is
 // next. Deliberately its own function rather than reusing
 // sendContractEmail: there's no human-composed message here, just a
@@ -108,7 +108,7 @@ function systemFromAddress(): string {
   return `SealMe <${address}>`;
 }
 
-// Internal product notifications (to the workspace's own team, not a client) —
+// Internal product notifications (to the workspace's own team, not a client):
 // always sent from SealMe itself, regardless of any verified sending domain.
 async function sendSystemEmail(options: { to: string[]; subject: string; bodyHtml: string }): Promise<void> {
   if (options.to.length === 0) return;
@@ -371,9 +371,9 @@ export function taskDigestEmail(options: {
     ${rows}
     ${options.moreCount > 0 ? `<p style="margin:0 0 14px;color:#6e6e73;">And ${options.moreCount} more.</p>` : ""}
     <a href="${options.todayUrl}" style="display:inline-block;margin:6px 0 20px;padding:12px 22px;background:#1d1d1f;color:#ffffff;text-decoration:none;border-radius:100px;font-weight:600;font-size:14px;">
-      Open Today
+      Open Next steps
     </a>
-    <p style="margin:0;color:#6e6e73;font-size:12px;">You get this because tasks are assigned to you in SealMe. You can turn it off at the bottom of the Today page.</p>
+    <p style="margin:0;color:#6e6e73;font-size:12px;">You get this because tasks are assigned to you in SealMe. You can turn it off at the bottom of Reminders on Next steps.</p>
   `;
   return { subject, bodyHtml };
 }
@@ -454,13 +454,50 @@ export async function sendSignupAlertEmail(options: { to: string; name: string; 
   });
 }
 
-// Cross-tenant platform failures — sent to ADMIN_EMAILS, not any one workspace's
-// team, so problems surface before a customer has to report them.
-export async function sendAdminAlertEmail(options: { subject: string; details: string }): Promise<void> {
-  const admins = (process.env.ADMIN_EMAILS ?? "")
+// The platform admins (ADMIN_EMAILS), not any one workspace's team.
+function platformAdmins(): string[] {
+  return (process.env.ADMIN_EMAILS ?? "")
     .split(",")
     .map((e) => e.trim())
     .filter(Boolean);
+}
+
+// A workspace asking for a plan or extra minutes (Settings > Plan), to the
+// platform admins, who turn it on by hand on /admin and send the invoice.
+export async function sendPlanRequestEmail(options: {
+  workspaceName: string;
+  requesterName: string;
+  requesterEmail: string;
+  request: string;
+  plan: string;
+  // null when they couldn't be counted.
+  minutesUsed: number | null;
+  allowance: number;
+  adminUrl: string;
+}): Promise<void> {
+  const admins = platformAdmins();
+  if (admins.length === 0) return;
+  const who = options.requesterName && options.requesterName !== options.requesterEmail ? `${options.requesterName} (${options.requesterEmail})` : options.requesterEmail;
+  await sendSystemEmail({
+    to: admins,
+    subject: `Plan request: ${options.workspaceName}`,
+    bodyHtml: `
+      <p style="margin:0 0 6px;font-size:16px;font-weight:600;">${escapeHtml(options.request)}</p>
+      <p style="margin:0 0 14px;color:#6e6e73;">${escapeHtml(options.workspaceName)}</p>
+      <p style="margin:0 0 4px;"><strong>Asked by:</strong> ${escapeHtml(who)}</p>
+      <p style="margin:0 0 4px;"><strong>Plan now:</strong> ${escapeHtml(options.plan)}</p>
+      <p style="margin:0 0 18px;"><strong>Minutes used this month:</strong> ${options.minutesUsed === null ? "unknown" : options.minutesUsed.toLocaleString("en-US")} of ${options.allowance.toLocaleString("en-US")}</p>
+      <a href="${options.adminUrl}" style="display:inline-block;padding:11px 20px;background:#1d1d1f;color:#ffffff;text-decoration:none;border-radius:100px;font-weight:600;font-size:14px;">
+        Open Admin
+      </a>
+    `,
+  });
+}
+
+// Cross-tenant platform failures, sent to ADMIN_EMAILS, not any one workspace's
+// team, so problems surface before a customer has to report them.
+export async function sendAdminAlertEmail(options: { subject: string; details: string }): Promise<void> {
+  const admins = platformAdmins();
   if (admins.length === 0) return;
 
   await sendSystemEmail({

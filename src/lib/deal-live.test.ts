@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { deal, dealField, dealFieldChange, client, extract, executeRaw, rows } = vi.hoisted(() => ({
   deal: { findUnique: vi.fn(), update: vi.fn() },
@@ -11,6 +11,7 @@ const { deal, dealField, dealFieldChange, client, extract, executeRaw, rows } = 
   rows: { current: [] as object[] },
 }));
 vi.mock("@/lib/db", () => ({ prisma: { deal, dealField, dealFieldChange, client, $executeRaw: executeRaw } }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
 vi.mock("@/lib/extract-deal", () => ({
   extractDealFromTranscript: extract,
   buildDealFieldRows: () => ({ fieldRows: rows.current, hasMissing: false, service: "", fee: "" }),
@@ -118,6 +119,42 @@ describe("A contract sent while the call is still on", () => {
     expect(dealFieldChange.create).not.toHaveBeenCalled();
     expect(deal.update).not.toHaveBeenCalled();
     expect(client.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("Terms said as a relative day on a live call", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    rows.current = [];
+    dealField.findMany.mockResolvedValue([]);
+    extract.mockResolvedValue({ summary: null, company: null, email: null });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // 10 PM on Friday Nov 20 in New York, already Saturday in UTC.
+    vi.setSystemTime(new Date("2026-11-21T03:00:00Z"));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("count from today on the deal owner's clock while the call is on, next to the cache split", async () => {
+    deal.findUnique.mockResolvedValue({ ...dealWithClientEmail(null), lastExtractedTranscript: "Dana: Hi.", owner: { timezone: "America/New_York" } });
+    await applyExtractionToDeal("d1", "Dana: Hi. We start Monday.", ["startDate"]);
+    expect(deal.findUnique.mock.calls[0][0].include.owner).toEqual({ select: { timezone: true } });
+    expect(extract).toHaveBeenCalledWith("Dana: Hi. We start Monday.", ["startDate"], { previousTranscript: "Dana: Hi.", callDay: "2026-11-20", cache: true });
+  });
+
+  it("count from the day of the deal's latest call when the terms are read again days later", async () => {
+    // Retry on Saturday for a deal whose calls were on Tuesday and Wednesday (New York).
+    deal.findUnique.mockResolvedValue({ ...dealWithClientEmail(null), owner: { timezone: "America/New_York" }, phoneCall: { startedAt: new Date("2026-11-17T15:00:00Z") }, calls: [{ startedAt: new Date("2026-11-19T02:00:00Z") }] });
+    await applyExtractionToDeal("d1", "Dana: We start Monday.", ["startDate"]);
+    expect(deal.findUnique.mock.calls[0][0].include.calls).toEqual({ orderBy: { startedAt: "desc" }, take: 1, select: { startedAt: true } });
+    expect(extract).toHaveBeenCalledWith("Dana: We start Monday.", ["startDate"], { previousTranscript: null, callDay: "2026-11-18", cache: true });
+  });
+
+  it("count from today in UTC when the owner's zone isn't known", async () => {
+    deal.findUnique.mockResolvedValue({ ...dealWithClientEmail(null), owner: null });
+    await applyExtractionToDeal("d1", "Dana: We start Monday.", ["startDate"]);
+    expect(extract).toHaveBeenCalledWith("Dana: We start Monday.", ["startDate"], { previousTranscript: null, callDay: "2026-11-21", cache: true });
   });
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-const { phoneCall, executeRaw, deal, cold, build, buildFailed, classify, notify, telnyx } = vi.hoisted(() => ({
+const { phoneCall, executeRaw, deal, cold, build, buildFailed, notify, telnyx } = vi.hoisted(() => ({
   phoneCall: { findUnique: vi.fn(), findMany: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
   executeRaw: vi.fn<(...args: unknown[]) => Promise<number>>(async () => 1),
   // No proposal or contract was made on these calls while they recorded,
@@ -9,7 +9,6 @@ const { phoneCall, executeRaw, deal, cold, build, buildFailed, classify, notify,
   cold: vi.fn(),
   build: vi.fn(),
   buildFailed: vi.fn(),
-  classify: vi.fn(),
   notify: vi.fn(),
   telnyx: { recordingDownload: vi.fn(), deleteRecording: vi.fn() },
 }));
@@ -17,8 +16,7 @@ vi.mock("@/lib/db", () => ({ prisma: { phoneCall, deal, $executeRaw: executeRaw 
 vi.mock("@/lib/error-report", () => ({ reportError: async () => {} }));
 vi.mock("@/lib/crm-call-sync", () => ({ pushCallToCrm: async () => {} }));
 vi.mock("@/lib/call-deal", () => ({ buildDealFromCall: build, tellRepDealFailed: buildFailed }));
-vi.mock("@/lib/cold-call", () => ({ applyColdCall: cold }));
-vi.mock("@/lib/call-kind", () => ({ classifyCallKind: classify }));
+vi.mock("@/lib/cold-call", () => ({ applyColdCall: cold, LEAD_FROM_NAME: "leadFromName" }));
 vi.mock("@/lib/notifications", () => ({ createNotification: notify }));
 vi.mock("@/lib/telnyx", () => telnyx);
 
@@ -60,16 +58,16 @@ describe("Calls inbox", () => {
   });
 
   it("counts every channel of a two-channel recording, and every model call", async () => {
-    phoneCall.findUnique.mockResolvedValue({ id: "call3", status: "processing", mode: null, workspaceId: "w1", userId: "u1", lead: { id: "l1", name: "Dana" }, transcript: null, telnyxRecordingId: "rec3", telnyxClientLegId: "leg2", durationSec: 44 });
+    phoneCall.findUnique.mockResolvedValue({ id: "call3", status: "processing", mode: "auto", wantsProposal: false, wantsContract: true, workspaceId: "w1", userId: "u1", lead: { id: "l1", name: "Dana" }, transcript: null, telnyxRecordingId: "rec3", telnyxClientLegId: "leg2", durationSec: 44 });
     telnyx.recordingDownload.mockResolvedValue({ url: "https://telnyx.example/rec3.mp3", seconds: 44 });
     telnyx.deleteRecording.mockResolvedValue(undefined);
     const utterances = [{ channel: 0, start: 0, transcript: "Hello?" }, { channel: 1, start: 1, transcript: "Hi Dana, it's Sam." }];
     const channels = [{ alternatives: [{ transcript: "Hello?" }] }, { alternatives: [{ transcript: "Hi Dana, it's Sam." }] }];
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ metadata: { duration: 44 }, results: { utterances, channels } }))));
     const { recordAiUsage } = await import("@/lib/ai-usage");
-    classify.mockImplementation(async () => {
+    cold.mockImplementation(async () => {
       recordAiUsage({ model: "claude-haiku-4-5", usage: { input_tokens: 1000, output_tokens: 2 } });
-      return { kind: "sales" };
+      return { leadId: "l1", leadName: "Dana", matched: false };
     });
     build.mockImplementation(async () => {
       recordAiUsage({ model: "claude-sonnet-5", usage: { input_tokens: 4000, output_tokens: 1000 } });
@@ -81,9 +79,9 @@ describe("Calls inbox", () => {
     await runCallProcessing("call3", "America/Chicago", { force: true });
 
     expect(phoneCall.update.mock.calls.find((c) => "sttSeconds" in c[0].data)?.[0].data.sttSeconds).toBe(88);
-    // The notes (sorting included) are added when they're saved, and the
-    // contract adds its own on top once it's made. Added, never set: a live
-    // call's readings while it recorded are already on it.
+    // The notes are added when they're saved, and the contract adds its own
+    // on top once it's made. Added, never set: a live call's readings while
+    // it recorded are already on it.
     const costs = usageAdded();
     expect(costs).toHaveLength(2);
     expect(costs[0]).toMatchObject({ inputTokens: 1000, outputTokens: 2, callId: "call3" });
@@ -141,42 +139,66 @@ describe("Calls inbox", () => {
     vi.unstubAllGlobals();
   });
 
-  it("works out cold or sales when nobody picked, and never auto-sends a contract it guessed", async () => {
+  it("keeps a typed-name lead's marker on a call it sets aside, for Process anyway", async () => {
+    phoneCall.findUnique.mockResolvedValue({ id: "call3", status: "processing", mode: "notes", workspaceId: "w1", userId: "u1", lead: { id: "l-typed" }, transcript: null, telnyxRecordingId: "rec3", durationSec: 62, extracted: { leadFromName: "l-typed" } });
+    phoneCall.update.mockClear();
+    telnyx.recordingDownload.mockResolvedValue({ url: "https://telnyx.example/rec3.mp3", seconds: 62 });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ metadata: { duration: 62 }, results: { utterances: [] } }))));
+
+    await runCallProcessing("call3", "America/Chicago");
+
+    expect(phoneCall.update.mock.calls[1][0].data.extracted).toEqual({ skipped: "no_speech", leadFromName: "l-typed" });
+    vi.unstubAllGlobals();
+  });
+
+  it("writes up a call nobody picked anything for as notes only, and makes just what was asked for", async () => {
+    // A phone call processed by itself, or one sent through the API without a kind.
     const call = { id: "call3", status: "processing", mode: "auto", wantsProposal: false, wantsContract: false, workspaceId: "w1", userId: "u1", lead: { id: "l1", name: "Dana" }, transcript: "Speaker 1: Hi Dana.\nSpeaker 2: Hi.", telnyxRecordingId: null, durationSec: 120 };
     phoneCall.update.mockClear();
     notify.mockResolvedValue(undefined);
     build.mockReset().mockResolvedValue({ dealId: "d1" });
     // The notification points at the lead the call ended up on.
-    cold.mockResolvedValue({ leadId: "l1", leadName: "Dana", matched: false });
+    cold.mockReset().mockResolvedValue({ leadId: "l1", leadName: "Dana", matched: false });
 
     phoneCall.findUnique.mockResolvedValue(call);
-    classify.mockResolvedValue({ kind: "cold", inputTokens: 900, outputTokens: 1 });
     await runCallProcessing("call3", "America/Chicago", { auto: true });
-    expect(phoneCall.update).toHaveBeenCalledWith({ where: { id: "call3" }, data: { mode: "cold" } });
-    expect(cold).toHaveBeenLastCalledWith(expect.objectContaining({ phoneCallId: "call3", mode: "cold", closesMeeting: false }));
+    // Recorded as a cold call (the API's kind): notes, no contract.
+    expect(cold).toHaveBeenLastCalledWith(expect.objectContaining({ phoneCallId: "call3", mode: "cold", closesMeeting: false, deferCompleted: false }));
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ userId: "u1", linkUrl: "/leads/l1" }));
     expect(build).not.toHaveBeenCalled();
+    // No model call goes into telling what kind of call it was.
+    expect(phoneCall.update.mock.calls.some((c) => "mode" in c[0].data)).toBe(false);
 
-    // A sales call still gets its notes, then a contract the rep has to send.
-    phoneCall.findUnique.mockResolvedValue(call);
-    classify.mockResolvedValue({ kind: "sales", inputTokens: 900, outputTokens: 1 });
+    // A proposal asked for is made, and still no contract.
+    phoneCall.findUnique.mockResolvedValue({ ...call, wantsProposal: true });
     await runCallProcessing("call3", "America/Chicago", { auto: true });
-    expect(cold).toHaveBeenLastCalledWith(expect.objectContaining({ phoneCallId: "call3", mode: "sales", closesMeeting: true }));
-    expect(build).toHaveBeenCalledWith("call3", "contract");
+    expect(cold).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "cold", closesMeeting: true, deferCompleted: true }));
+    expect(build.mock.calls).toEqual([["call3", "proposal"]]);
 
-    // A rep who picked "Sales call" in the inbox gets the same draft to send.
+    // A contract asked for is a draft the rep has to send.
+    build.mockClear();
+    phoneCall.findUnique.mockResolvedValue({ ...call, wantsContract: true });
+    await runCallProcessing("call3", "America/Chicago", { auto: true });
+    expect(cold).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "sales", closesMeeting: true }));
+    expect(build.mock.calls).toEqual([["call3", "contract"]]);
+
+    // Mode "sales" (the API's kind, "Notes and contract" in the inbox) asks
+    // for a contract like the checkbox; "cold" is notes only.
+    build.mockClear();
     phoneCall.findUnique.mockResolvedValue({ ...call, mode: "sales" });
-    classify.mockClear();
     await runCallProcessing("call3", "America/Chicago");
-    expect(classify).not.toHaveBeenCalled();
-    expect(build).toHaveBeenLastCalledWith("call3", "contract");
+    expect(build.mock.calls).toEqual([["call3", "contract"]]);
+    build.mockClear();
+    phoneCall.findUnique.mockResolvedValue({ ...call, mode: "cold" });
+    await runCallProcessing("call3", "America/Chicago");
+    expect(cold).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "cold" }));
+    expect(build).not.toHaveBeenCalled();
   });
 
   it("makes the proposal and contract the call asked for, after its notes, on the lead it landed on", async () => {
     const call = { id: "call4", status: "processing", mode: "notes", wantsProposal: true, wantsContract: true, workspaceId: "w1", userId: "u1", lead: { id: "l9", name: "New lead from a call" }, transcript: "Speaker 1: Hi.\nSpeaker 2: Hi.", telnyxRecordingId: null, durationSec: 300 };
     const order: string[] = [];
     phoneCall.findUnique.mockResolvedValue(call);
-    classify.mockClear();
     cold.mockReset().mockImplementation(async () => {
       order.push("notes");
       return { leadId: "l2", leadName: "Dana", matched: true };
@@ -190,7 +212,6 @@ describe("Calls inbox", () => {
 
     await runCallProcessing("call4", "America/Chicago", { force: true });
 
-    expect(classify).not.toHaveBeenCalled();
     expect(order).toEqual(["notes", "proposal", "contract"]);
     expect(build).toHaveBeenLastCalledWith("call4", "contract");
     // The proposal that couldn't be made is the rep's to hear about; the call
@@ -216,12 +237,10 @@ describe("Calls inbox", () => {
     phoneCall.findUnique.mockReset().mockResolvedValue(call);
     cold.mockReset().mockResolvedValue({ leadId: "l1", leadName: "Dana", matched: false });
     build.mockReset();
-    classify.mockClear();
     deal.findFirst.mockImplementation(async () => ({ id: "d-live" }));
 
     await runCallProcessing("call6", "America/Chicago", { force: true });
 
-    expect(classify).not.toHaveBeenCalled();
     expect(cold).toHaveBeenCalledWith(expect.objectContaining({ mode: "sales", closesMeeting: true, deferCompleted: true }));
     expect(build).not.toHaveBeenCalled();
     deal.findFirst.mockImplementation(async () => null);
@@ -252,18 +271,20 @@ describe("Calls inbox", () => {
     expect(phoneCall.update.mock.calls.some((c) => c[0].data.status === "failed")).toBe(false);
   });
 
-  it("gives a failed call a full day from when it failed before it's thrown away", async () => {
+  it("gives a waiting or failed call a full day from when it got there before it's thrown away", async () => {
     const now = new Date("2026-11-04T12:00:00Z");
     phoneCall.updateMany.mockReset().mockResolvedValue({ count: 1 });
     phoneCall.findMany.mockReset().mockResolvedValue([]);
 
     await discardStaleCalls(now);
     const dayAgo = new Date("2026-11-03T12:00:00Z");
-    // Waiting, ringing or recording calls go a day after they started; a
-    // failed one a day after it failed (an abandoned live call finished and
-    // failed in this same cron run isn't dropped with it).
+    // Ringing or recording calls go a day after they started; a waiting one
+    // a day after it reached the inbox (an upload of last week's call isn't
+    // dropped the night it's uploaded), and a failed one a day after it
+    // failed (an abandoned live call finished and failed in this same cron
+    // run isn't dropped with it).
     expect(phoneCall.findMany.mock.calls[0][0].where).toEqual({
-      OR: [{ status: { in: ["pending", "recording", "dialing"] }, startedAt: { lt: dayAgo } }, { status: "failed", updatedAt: { lt: dayAgo } }],
+      OR: [{ status: { in: ["recording", "dialing"] }, startedAt: { lt: dayAgo } }, { status: { in: ["pending", "failed"] }, updatedAt: { lt: dayAgo } }],
       NOT: { source: "desktop", status: "recording" },
     });
   });

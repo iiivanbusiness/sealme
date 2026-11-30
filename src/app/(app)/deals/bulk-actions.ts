@@ -8,16 +8,21 @@ import { auth } from "@/lib/auth";
 import { dealVisibilityFilter } from "@/lib/deal-visibility";
 import { refreshLeadPipeline, syncLeadClient } from "@/lib/lead-pipeline";
 import { leadForClient } from "@/lib/client-lead";
+import { syncRestoredContract } from "@/lib/docusign-sync";
 
 // The deals trash: put one back, or empty it for good.
 
+// Back from the trash, a contract's SealMe link takes a signature again (the
+// sign page and its actions refuse only while it's in the trash). An
+// envelope voided as it went to the trash stays voided: the contract reads
+// that way, and the rep sends it again.
 export async function restoreDeal(dealId: string): Promise<void> {
   const { where } = await dealVisibilityFilter();
   const workspaceId = await requireWorkspaceId();
 
   const deal = await prisma.deal.findFirst({
     where: { id: dealId, workspaceId, ...where, trashedAt: { not: null } },
-    include: { client: { select: { id: true, name: true, company: true, email: true, phone: true } }, contract: { select: { status: true } } },
+    include: { client: { select: { id: true, name: true, company: true, email: true, phone: true } }, contract: { select: { id: true, status: true, docusignEnvelopeId: true } } },
   });
   if (!deal) throw new Error("Deal not found in trash");
 
@@ -25,6 +30,10 @@ export async function restoreDeal(dealId: string): Promise<void> {
   // a new one), so it shows on Leads again.
   const leadId = deal.leadId ?? (await leadForClient(workspaceId, deal.client, { ownerId: deal.ownerId }));
   await prisma.deal.update({ where: { id: dealId }, data: { trashedAt: null, leadId } });
+  // DocuSign's event and the daily check leave a deal in the trash alone, so
+  // what happened to its envelope meanwhile is read now, out of the trash.
+  // A signature made there finalizes it, and its lead becomes a client.
+  if (deal.contract?.docusignEnvelopeId && deal.contract.status !== "signed") await syncRestoredContract(deal.contract.id);
   // A signed contract back out of the trash makes its lead a client again
   // (a lead is a client exactly when it has one). Only then: putting back
   // anything else can't change who's a client.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeNavHref, navGroupsFor } from "./nav-config";
+import { activeNavHref, getScreenLabel, navGroupsFor } from "./nav-config";
 
 const hrefsOf = (groups: ReturnType<typeof navGroupsFor>) => groups.flatMap((g) => g.items.map((i) => i.href));
 
@@ -43,6 +43,11 @@ describe("Which menu item is lit up", () => {
 
   it("lights up the Dashboard on Start a call", () => {
     expect(activeNavHref("/deals/new", hrefs)).toBe("/dashboard");
+  });
+
+  it("lights up the Dashboard on Next steps, its full list", () => {
+    expect(activeNavHref("/today", hrefs)).toBe("/dashboard");
+    expect(getScreenLabel("/today")).toBe("Next steps");
   });
 
   it("doesn't mistake a look-alike path, and lights nothing for a page with no item", () => {

@@ -1,7 +1,7 @@
 "use server";
 
 import { after } from "next/server";
-import { INACTIVE_STAGES, refreshLeadPipeline, syncLeadClient, wentOut } from "@/lib/lead-pipeline";
+import { INACTIVE_STAGES, refreshLeadPipeline, syncLeadClient, wentOut, wentOutWhere } from "@/lib/lead-pipeline";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
 import { requireProspecting } from "@/lib/prospecting";
@@ -253,7 +253,9 @@ export async function deleteCall(callId: string): Promise<{ error?: string }> {
 
   const contractIds = deals.flatMap((d) => (d.contract ? [d.contract.id] : []));
   await prisma.$transaction([
-    prisma.deal.updateMany({ where: { id: { in: deals.map((d) => d.id) } }, data: { trashedAt: new Date() } }),
+    // Checked again in the write: a send that landed after the read above
+    // keeps its contract out of the trash.
+    prisma.deal.updateMany({ where: { id: { in: deals.map((d) => d.id) }, OR: [{ contract: null }, { contract: { NOT: wentOutWhere } }] }, data: { trashedAt: new Date() } }),
     // A draft waiting on a reviewer stops waiting: nothing is approved and
     // sent from the trash.
     prisma.reviewStep.deleteMany({ where: { contractId: { in: contractIds }, status: "pending" } }),

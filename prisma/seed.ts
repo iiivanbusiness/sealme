@@ -62,7 +62,7 @@ async function main() {
   await prisma.workspace.deleteMany();
 
   const workspace = await prisma.workspace.create({
-    data: { name: "Horizon Media", plan: "Growth", callsUsedThisMonth: 6, callsLimit: 15 },
+    data: { name: "Horizon Media", plan: "Growth" },
   });
 
   // Demo addresses use the reserved .example domain, so the daily emails

@@ -29,7 +29,7 @@ vi.mock("@/lib/audit", () => ({ logAudit: audit }));
 vi.mock("@/lib/lead-pipeline", () => ({ refreshLeadPipeline: leadStage }));
 
 import { DOCUSIGN_EXPIRED, DOCUSIGN_NOT_CONNECTED } from "@/lib/docusign";
-import { docusignEnvelopeExpired, docusignVoid, retireEarlierEnvelope, syncDocusignContract, syncPendingDocusignContracts } from "./docusign-sync";
+import { docusignEnvelopeExpired, docusignVoid, retireEarlierEnvelope, syncDocusignContract, syncPendingDocusignContracts, syncRestoredContract } from "./docusign-sync";
 
 describe("DocuSign contracts", () => {
   beforeEach(() => {
@@ -459,5 +459,56 @@ describe("why a DocuSign contract is in changes_requested", () => {
     expect(await docusignVoid({ ...voided, deliveryMethod: "sealme" }, "w1")).toBeUndefined();
     expect(await docusignVoid({ ...voided, status: "sent" }, "w1")).toBeUndefined();
     expect(auditLog.findFirst).not.toHaveBeenCalled();
+  });
+});
+
+describe("A DocuSign contract in the trash", () => {
+  const inTrash = { id: "c1", dealId: "d1", status: "sent", deliveryMethod: "docusign", docusignEnvelopeId: "env-1", sentAt: new Date("2026-11-10T09:00:00Z"), deal: { workspaceId: "w1", leadId: "l1", trashedAt: new Date("2026-11-20T10:00:00Z") } };
+  const completed = { status: "completed", signers: [{ name: "Priya Shah", email: "a@x.test", routingOrder: "1", status: "completed" }] };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    contract.updateMany.mockResolvedValue({ count: 1 });
+    contractSigner.findMany.mockResolvedValue([]);
+  });
+
+  it("is left alone when DocuSign's event arrives: no signature, no client, nobody told", async () => {
+    contract.findUnique.mockResolvedValue(inTrash);
+    envelopeStatus.mockResolvedValue(completed);
+    expect(await syncDocusignContract("c1")).toBe(false);
+    expect(envelopeStatus).not.toHaveBeenCalled();
+    expect(contract.updateMany).not.toHaveBeenCalled();
+    expect(finalize).not.toHaveBeenCalled();
+  });
+
+  it("leaves a void or a decline for after a restore too", async () => {
+    contract.findUnique.mockResolvedValue(inTrash);
+    await syncDocusignContract("c1");
+    expect(deal.update).not.toHaveBeenCalled();
+    expect(notifyChanges).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("isn't checked by the daily sweep", async () => {
+    contract.findMany.mockResolvedValue([]);
+    await syncPendingDocusignContracts();
+    expect(contract.findMany.mock.calls[0][0].where.deal).toEqual({ trashedAt: null });
+  });
+
+  it("is read again once restored, so a signature made meanwhile counts", async () => {
+    contract.findUnique.mockResolvedValue({ ...inTrash, deal: { ...inTrash.deal, trashedAt: null } });
+    envelopeStatus.mockResolvedValue(completed);
+    await syncRestoredContract("c1");
+    expect(finalize).toHaveBeenCalledWith("c1");
+  });
+
+  it("restores fine when DocuSign can't be asked, reporting only what isn't a lost connection", async () => {
+    contract.findUnique.mockResolvedValue({ ...inTrash, deal: { ...inTrash.deal, trashedAt: null } });
+    envelopeStatus.mockRejectedValueOnce(new Error(DOCUSIGN_NOT_CONNECTED));
+    await expect(syncRestoredContract("c1")).resolves.toBeUndefined();
+    expect(reportError).not.toHaveBeenCalled();
+    envelopeStatus.mockRejectedValueOnce(new Error("fetch failed"));
+    await expect(syncRestoredContract("c1")).resolves.toBeUndefined();
+    expect(reportError).toHaveBeenCalledWith(expect.any(Error), expect.stringContaining("restore"), { contractId: "c1" });
   });
 });

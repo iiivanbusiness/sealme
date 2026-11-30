@@ -49,6 +49,13 @@ describe("Deleting leads", () => {
     const result = await deleteLeads(["client", "sent", "busy", "plain"]);
     expect(result).toEqual({ deleted: 1, kept: 3, keptClients: 1 });
     expect(prisma.lead.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ["plain"] } } });
+    // The trash write checks again, so a send that lands in between stays out of the trash.
+    expect(prisma.deal.updateMany.mock.calls[0][0].where).toEqual({
+      workspaceId: "w1",
+      leadId: { in: ["plain"] },
+      trashedAt: null,
+      OR: [{ contract: null }, { contract: { NOT: { OR: [{ sentAt: { not: null } }, { status: { in: ["sent", "partially_signed", "signed", "expired", "not_signed"] } }] } } }],
+    });
     // A signed or expired contract counts even without a send date.
     expect(prisma.lead.findMany.mock.calls[0][0].select.deals.where).toEqual({
       contract: { OR: [{ sentAt: { not: null } }, { status: { in: ["sent", "partially_signed", "signed", "expired", "not_signed"] } }] },

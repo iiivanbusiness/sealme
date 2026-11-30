@@ -202,6 +202,7 @@ export default function LiveDealView({
   plainText,
   signature,
   hasContract,
+  dealCreatedAt = null,
   initialStatus,
   initialSummary,
   initialFields,
@@ -268,6 +269,9 @@ export default function LiveDealView({
   // The client's signature, shown under the terms they signed.
   signature: PaperSignature | null;
   hasContract: boolean;
+  // When the deal was made: one made from a call keeps checking a couple of
+  // minutes for its action items and highlights (see dealIsLive).
+  dealCreatedAt?: string | null;
   initialStatus: string;
   initialSummary: string | null;
   initialFields: LiveField[];
@@ -496,7 +500,7 @@ export default function LiveDealView({
 
   // Polls while the call records or is being written up, while SealMe
   // reads it, or right after a recording on the deal ended.
-  const polling = dealIsLive({ status, calls, phoneCallStatus: call?.status ?? null });
+  const polling = dealIsLive({ status, calls, phoneCallStatus: call?.status ?? null, createdAt: dealCreatedAt });
 
   const transcriptText = dealTranscript(call, calls);
   const lines = useMemo(() => parseTranscript(transcriptText), [transcriptText]);
@@ -1054,6 +1058,7 @@ export default function LiveDealView({
     <ReviewPanel
       dealId={dealId}
       clientName={clientName}
+      initialPendingSigners={pendingSigners.map((p) => p.name)}
       initialContractStatus={reviewPanel.initialContractStatus}
       initialDealStatus={status}
       initialContractCreatedAt={reviewPanel.initialContractCreatedAt}

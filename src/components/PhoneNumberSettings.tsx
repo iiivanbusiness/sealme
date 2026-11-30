@@ -6,15 +6,14 @@ import PhoneInput from "@/components/PhoneInput";
 
 // "Your phone number": SealMe rings this number when the rep taps Call,
 // then calls the client from it, so it's confirmed once with a text code.
+// Settings shows it only while calls through SealMe are on.
 export default function PhoneNumberSettings({
   phone,
   verified,
-  canVerify,
   country,
 }: {
   phone: string | null;
   verified: boolean;
-  canVerify: boolean;
   country: string;
 }) {
   const [value, setValue] = useState(phone ?? "");
@@ -79,7 +78,7 @@ export default function PhoneNumberSettings({
         </button>
       </div>
 
-      {saved && !changed && canVerify && (
+      {saved && !changed && (
         isVerified ? (
           <div className="chip chip-success w-fit">Verified: SealMe can call from this number</div>
         ) : codeSent ? (

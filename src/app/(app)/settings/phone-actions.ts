@@ -5,7 +5,8 @@ import { prisma } from "@/lib/db";
 import { auth } from "@/lib/auth";
 import { normalizePhone } from "@/lib/phone";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { confirmVerificationCode, isNumberVerified, isTelnyxConfigured, removeVerifiedNumber, sendVerificationCode } from "@/lib/telnyx";
+import { confirmVerificationCode, isNumberVerified, removeVerifiedNumber, sendVerificationCode } from "@/lib/telnyx";
+import { PHONE_CALLS_OFF, phoneCallsEnabled } from "@/lib/phone-calls";
 import { reportError } from "@/lib/error-report";
 
 async function me() {
@@ -45,7 +46,8 @@ export async function sendMyPhoneCode(): Promise<{ error?: string; verified?: bo
   const user = await me();
   if (!user) return { error: "Not signed in" };
   if (!user.phone) return { error: "Save your number first" };
-  if (!isTelnyxConfigured()) return { error: "Phone calling isn't set up yet" };
+  // A code is a text from SealMe's Telnyx account: none while calls are off.
+  if (!phoneCallsEnabled()) return { error: PHONE_CALLS_OFF };
   // This user already confirmed this number with a code (a new number
   // clears it). Removing it at Telnyx would only stop their calls until
   // they type a new code.
@@ -64,6 +66,7 @@ export async function sendMyPhoneCode(): Promise<{ error?: string; verified?: bo
 export async function confirmMyPhoneCode(code: string): Promise<{ error?: string }> {
   const user = await me();
   if (!user?.phone) return { error: "Save your number first" };
+  if (!phoneCallsEnabled()) return { error: PHONE_CALLS_OFF };
   const digits = typeof code === "string" ? code.replace(/\D/g, "") : "";
   if (!digits) return { error: "Type the code from the text" };
   if (!(await checkRateLimit(`phone-confirm:${user.id}`, 10, 60 * 60 * 1000))) return { error: "Too many tries. Try again in an hour" };

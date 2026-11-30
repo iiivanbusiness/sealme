@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canCommentOnClauses, countersignPageState, signPageMessage, signPageState } from "./sign-state";
+import { canCommentOnClauses, countersignPageState, signable, signPageMessage, signPageState } from "./sign-state";
 
 const now = new Date("2026-11-04T12:00:00Z");
 const contract = (status: string, extra: { deliveryMethod?: string; expiresAt?: Date | null } = {}) => ({
@@ -94,5 +94,44 @@ describe("counter-sign page state", () => {
     expect(countersignPageState(contract("signed"), now)).toBe("signed");
     expect(countersignPageState(contract("partially_signed", { deliveryMethod: "docusign" }), now)).toBe("docusign");
     expect(signPageMessage(countersignPageState(contract("changes_requested"), now), "Acme")).toContain("being updated");
+  });
+});
+
+describe("a contract in the trash", () => {
+  const trashed = (status: string, extra: { deliveryMethod?: string; expiresAt?: Date | null } = {}) => ({ ...contract(status, extra), trashed: true });
+
+  it("is withdrawn on the client's page, whatever stage it was at", () => {
+    for (const status of ["sent", "partially_signed", "changes_requested", "draft", "pending_approval", "not_signed", "expired"]) {
+      expect(signPageState(trashed(status), now)).toBe("withdrawn");
+    }
+    expect(signPageState(trashed("sent", { deliveryMethod: "docusign" }), now)).toBe("withdrawn");
+    expect(signPageState(trashed("sent", { expiresAt: new Date("2026-11-01T00:00:00Z") }), now)).toBe("withdrawn");
+  });
+
+  it("is withdrawn on a counter-signer's page too", () => {
+    for (const status of ["sent", "partially_signed", "changes_requested", "not_signed"]) {
+      expect(countersignPageState(trashed(status), now)).toBe("withdrawn");
+    }
+  });
+
+  it("still reads as signed once everyone signed", () => {
+    expect(signPageState(trashed("signed"), now)).toBe("signed");
+    expect(countersignPageState(trashed("signed"), now)).toBe("signed");
+  });
+
+  it("takes no clause comments", () => {
+    expect(canCommentOnClauses(trashed("sent"), now)).toBe(false);
+    expect(canCommentOnClauses(trashed("changes_requested"), now)).toBe(false);
+  });
+
+  it("tells the client who to ask for a new link", () => {
+    expect(signPageMessage("withdrawn", "Acme")).toBe("This agreement was withdrawn. Ask Acme for a new link.");
+  });
+
+  it("reads the trash and the kind from the contract's deal", () => {
+    const read = { ...contract("sent"), deal: { kind: "contract", trashedAt: new Date() } };
+    expect(signable(read)).toMatchObject({ kind: "contract", trashed: true });
+    expect(signPageState(signable(read), now)).toBe("withdrawn");
+    expect(signPageState(signable({ ...read, deal: { kind: "contract", trashedAt: null } }), now)).toBe("open");
   });
 });

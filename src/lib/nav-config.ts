@@ -54,17 +54,18 @@ export function mobilePrimaryItems(groups: NavGroup[], { phone = false }: { phon
 // The menu item lit up for a page: its own, or the one it belongs under. A
 // proposal or contract opens from its lead's call (and a deleted one goes
 // to the trash in the Leads menu), so the /deals pages light up Leads.
-// Start a call is on the Dashboard.
+// Start a call and Next steps (the Dashboard's full list) are on the
+// Dashboard.
 export function activeNavHref(pathname: string, hrefs: string[]): string | undefined {
   const own = hrefs.find((href) => pathname === href || pathname.startsWith(href + "/"));
   if (own) return own;
-  const home = pathname === "/deals/new" ? "/dashboard" : pathname === "/deals" || pathname.startsWith("/deals/") ? "/leads" : null;
+  const home = pathname === "/deals/new" || pathname === "/today" ? "/dashboard" : pathname === "/deals" || pathname.startsWith("/deals/") ? "/leads" : null;
   return home && hrefs.includes(home) ? home : undefined;
 }
 
 const SCREEN_LABELS: { test: (path: string) => boolean; label: string }[] = [
   { test: (p) => p === "/dashboard", label: "Dashboard" },
-  { test: (p) => p === "/today", label: "Today" },
+  { test: (p) => p === "/today", label: "Next steps" },
   { test: (p) => p === "/team", label: "Team" },
   { test: (p) => p === "/calls", label: "Calls" },
   { test: (p) => p === "/record", label: "Record" },

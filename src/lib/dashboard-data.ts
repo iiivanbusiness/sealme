@@ -173,14 +173,18 @@ async function unread(loaded: number, where: Prisma.ContractWhereInput): Promise
   return Math.max(0, (await prisma.contract.count({ where })) - loaded);
 }
 
-// Everything below the Start a call card that isn't the calendar: what
-// needs the viewer, and what's out with clients. On the iPhone app (phone)
-// the proposals and contracts stay on the computer (see phone-app.ts), so
-// only calls are asked about there.
-export async function dashboardData(o: { workspaceId: string; me: UserWithRole; tz: string; now?: Date; phone?: boolean }): Promise<{ needs: NeedsYouData; waiting: WaitingData | null }> {
+// What needs the viewer, and what's out with clients. On the iPhone app
+// (phone) the proposals and contracts stay on the computer (see
+// phone-app.ts), so only calls are asked about there.
+//   waiting  false leaves out Waiting on an answer (up to SENT_LOADED sent
+//            documents read) for a page that doesn't show it, like the
+//            Dashboard's Next steps; the proposals due a reminder are still
+//            read, on their own
+export async function dashboardData(o: { workspaceId: string; me: UserWithRole; tz: string; now?: Date; phone?: boolean; waiting?: boolean }): Promise<{ needs: NeedsYouData; waiting: WaitingData | null }> {
   const { workspaceId, me, tz } = o;
   const now = o.now ?? new Date();
   const docs = !o.phone;
+  const withWaiting = docs && o.waiting !== false;
   const { where: visibility, canViewAll } = await dealVisibilityFilter(me);
 
   // The viewer's own documents. One with no owner (made through the API, or
@@ -209,12 +213,14 @@ export async function dashboardData(o: { workspaceId: string; me: UserWithRole; 
     ],
   };
 
-  // The viewer's written-up calls whose lead still has no name. Only recent
-  // ones: by 30 days the lead counts as inactive anyway.
-  const unnamedWhere: Prisma.PhoneCallWhereInput = { workspaceId, userId: me.id, status: "processed", leadId: { not: null }, startedAt: { gte: inactiveCutoff(now) }, lead: { name: NEW_LEAD_NAME } };
+  // The viewer's written-up calls whose lead still has no name. Only ones
+  // written up lately: by 30 days the lead counts as inactive anyway. By
+  // when it was written up, not when it happened: an uploaded recording of
+  // an older call still needs a name.
+  const unnamedWhere: Prisma.PhoneCallWhereInput = { workspaceId, userId: me.id, status: "processed", leadId: { not: null }, processedAt: { gte: inactiveCutoff(now) }, lead: { name: NEW_LEAD_NAME } };
 
   const [sent, dueSent, toSend, approvals, unnamed, unnamedCalls, callsToCheck, members] = await Promise.all([
-    docs ? loadSent(sentWhere) : Promise.resolve([]),
+    withWaiting ? loadSent(sentWhere) : Promise.resolve([]),
     docs ? loadSent(dueWhere) : Promise.resolve([]),
     // The viewer's contracts that are theirs to finish and send (one with
     // no owner goes by mine, like the reminders).
@@ -243,11 +249,11 @@ export async function dashboardData(o: { workspaceId: string; me: UserWithRole; 
         })
       : Promise.resolve([]),
     // The leads those calls are on, for the link, and how many calls.
-    prisma.phoneCall.findMany({ where: unnamedWhere, select: { leadId: true }, distinct: ["leadId"], orderBy: { startedAt: "desc" }, take: 100 }),
+    prisma.phoneCall.findMany({ where: unnamedWhere, select: { leadId: true }, distinct: ["leadId"], orderBy: { processedAt: "desc" }, take: 100 }),
     prisma.phoneCall.count({ where: unnamedWhere }),
     // Calls waiting for the viewer to say who they were with, or to try again.
     prisma.phoneCall.count({ where: { workspaceId, userId: me.id, status: { in: ["pending", "failed"] } } }),
-    canViewAll ? prisma.user.count({ where: { workspaceId, deactivatedAt: null } }) : 1,
+    canViewAll && withWaiting ? prisma.user.count({ where: { workspaceId, deactivatedAt: null } }) : 1,
   ]);
 
   // Longest silence on top: quiet since the send, the last call where they
@@ -278,7 +284,7 @@ export async function dashboardData(o: { workspaceId: string; me: UserWithRole; 
 
   // Owners' names only on a team: alone, every row would say you.
   const team = canViewAll && members >= 2;
-  const waiting: WaitingData | null = docs
+  const waiting: WaitingData | null = withWaiting
     ? {
         rows: waitingDocs.slice(0, WAITING_SHOWN).map(({ c, doc, name, quiet }) => {
           const call = doc.lead?.lastCallAt;

@@ -23,6 +23,9 @@ export function verifyTelnyxSignature(options: { body: string; signature: string
   }
 }
 
+// Only that the keys are there, which is enough to tidy up and cost old
+// calls. Whether calls through SealMe are offered at all is
+// phoneCallsEnabled (phone-calls.ts), off by default.
 export function isTelnyxConfigured(): boolean {
   return Boolean(process.env.TELNYX_API_KEY && process.env.TELNYX_PUBLIC_KEY);
 }

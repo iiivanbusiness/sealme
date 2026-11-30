@@ -92,7 +92,7 @@ export async function POST(req: Request) {
         userId: rep?.id ?? null,
         leadId: lead.id,
         source: "api",
-        // Without a kind SealMe sorts it into cold or sales from what was said.
+        // Without a kind it gets notes and nothing else, the same as kind cold.
         mode: input.kind ?? "auto",
         status: "processing",
         transcript: input.transcript,

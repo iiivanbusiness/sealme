@@ -32,8 +32,8 @@ describe("The daily expiry sweep", () => {
   it("marks a lapsed SealMe link expired, announces it with its lead, and moves the lead", async () => {
     const res = await GET(cron());
     expect(await res.json()).toEqual({ reminded: 0, expired: 1 });
-    // Only SealMe's own sent contracts, never a proposal.
-    expect(contract.findMany.mock.calls[1][0].where).toMatchObject({ status: "sent", deliveryMethod: "sealme", deal: { kind: { not: "proposal" } } });
+    // Only SealMe's own sent contracts, never a proposal or one in the trash.
+    expect(contract.findMany.mock.calls[1][0].where).toMatchObject({ status: "sent", deliveryMethod: "sealme", deal: { trashedAt: null, kind: { not: "proposal" } } });
     expect(contract.updateMany).toHaveBeenCalledWith({ where: { id: "k1", status: "sent" }, data: { status: "expired" } });
     expect(audit).toHaveBeenCalledWith(expect.objectContaining({ action: "contract.expired", targetId: "k1" }));
     expect(dispatch).toHaveBeenCalledWith("w1", "contract.expired", {

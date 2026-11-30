@@ -2,6 +2,9 @@ import { prisma } from "@/lib/db";
 import { requireAdmin } from "@/lib/admin";
 import { formatMinutes, formatUsd, NO_USAGE, totalUsage, usageBy } from "@/lib/admin-usage";
 import { isTestEmail, NOT_TEST_EMAIL } from "@/lib/test-emails";
+import { PLAN_KEYS, planOf, requestedChange } from "@/lib/plans";
+import { minutesUsedByWorkspace } from "@/lib/plan-usage";
+import SubmitButton from "@/components/SubmitButton";
 import { applyPlanChange, dismissUpgradeRequest } from "./actions";
 
 function startOfMonth(): Date {
@@ -31,7 +34,7 @@ function timeAgo(date: Date): string {
 // When someone signed up is in New sign-ups, so it isn't repeated here.
 const COLUMN_SHOW = {
   owner: "hidden lg:table-cell",
-  plan: "hidden 2xl:table-cell",
+  plan: "hidden xl:table-cell",
   minutes: "hidden xl:table-cell",
   cost: "hidden lg:table-cell",
   deals: "hidden xl:table-cell",
@@ -224,7 +227,7 @@ export default async function AdminPage() {
   await requireAdmin();
 
   const monthStart = startOfMonth();
-  const [workspaces, pendingRequests, onboardingProfiles, auditLogs, newUsers, byWorkspace, byWorkspaceMonth, byUser] = await Promise.all([
+  const [workspaces, pendingRequests, onboardingProfiles, auditLogs, newUsers, byWorkspace, byWorkspaceMonth, byUser, planMinutes] = await Promise.all([
     // Sandboxes belong to a customer's workspace; they aren't customers.
     prisma.workspace.findMany({
       where: { sandboxOfId: null },
@@ -254,6 +257,8 @@ export default async function AdminPage() {
     usageBy("workspaceId"),
     usageBy("workspaceId", monthStart),
     usageBy("userId"),
+    // Call minutes this month, against each workspace's plan.
+    minutesUsedByWorkspace(monthStart),
   ]);
 
   // Whether someone started their workspace (its first person) or was invited.
@@ -277,7 +282,7 @@ export default async function AdminPage() {
 
   const totalUsers = workspaces.reduce((sum, w) => sum + w.users.filter((u) => !isTestEmail(u.email)).length, 0);
   const totalDeals = activity.reduce((sum, a) => sum + a._count, 0);
-  const totalCallsUsed = workspaces.reduce((sum, w) => sum + w.callsUsedThisMonth, 0);
+  const totalPlanMinutes = workspaces.reduce((sum, w) => sum + (planMinutes.get(w.id) ?? 0), 0);
 
   return (
     <>
@@ -289,7 +294,7 @@ export default async function AdminPage() {
     </div>
 
     <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
-      <StatCard label="Workspaces" value={String(workspaces.length)} sub={`${totalDeals.toLocaleString("en-US")} deals, ${totalCallsUsed} calls used this month`} />
+      <StatCard label="Workspaces" value={String(workspaces.length)} sub={`${totalDeals.toLocaleString("en-US")} deals, ${totalPlanMinutes.toLocaleString("en-US")} call minutes this month`} />
       <StatCard label="Signed-up users" value={String(totalUsers)} sub={`${newUsers.filter((u) => isRecent(u.createdAt)).length} in the last 2 days`} />
       <StatCard label="Calls written up" value={usageAll.calls.toLocaleString("en-US")} sub={`${usageMonth.calls.toLocaleString("en-US")} this month`} />
       <StatCard label="Minutes transcribed" value={formatMinutes(usageAll.sttSeconds)} sub={`${formatMinutes(usageMonth.sttSeconds)} this month`} />
@@ -359,31 +364,57 @@ export default async function AdminPage() {
       <div className="mb-6">
         <h2 className="mb-2.5 text-[15px] font-medium">Upgrade requests</h2>
         <div className="flex flex-col gap-3">
-          {pendingRequests.map((req) => (
-            <div key={req.id} className="card flex flex-col gap-3 p-5 md:flex-row md:items-center md:justify-between">
-              <div className="min-w-0">
-                <div className="text-[13.5px] font-medium">{req.workspace.name}</div>
-                {req.note && (
-                  <div className="mt-0.5 text-[12.5px]" style={{ color: "var(--ink-muted)" }}>
-                    &ldquo;{req.note}&rdquo;
+          {pendingRequests.map((req) => {
+            const plan = planOf(req.workspace);
+            // The form starts from the note, plan and minutes together, and
+            // Apply and Dismiss only take the request with that note: if the
+            // workspace asks for something else meanwhile, nothing changes,
+            // and the key starts the form again from the newer note (a
+            // select keeps its first defaultValue).
+            const asked = requestedChange(req.note);
+            const field = { fontSize: 13, padding: "7px 10px" };
+            return (
+              <div key={req.id} className="card flex flex-col gap-3 p-5 xl:flex-row xl:items-end xl:justify-between">
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-medium">{req.workspace.name}</div>
+                  {req.note && (
+                    <div className="mt-0.5 text-[12.5px]" style={{ color: "var(--ink-muted)" }}>
+                      &ldquo;{req.note}&rdquo;
+                    </div>
+                  )}
+                  <div className="mt-0.5 text-[11.5px]" style={{ color: "var(--ink-muted)" }}>
+                    Requested {timeAgo(req.createdAt)}. Currently {plan.name}, {(planMinutes.get(req.workspaceId) ?? 0).toLocaleString("en-US")} of {plan.allowance.toLocaleString("en-US")} minutes this month
                   </div>
-                )}
-                <div className="mt-0.5 text-[11.5px]" style={{ color: "var(--ink-muted)" }}>
-                  Requested {timeAgo(req.createdAt)}. Currently {req.workspace.plan}, {req.workspace.callsUsedThisMonth} of {req.workspace.callsLimit} calls
+                </div>
+                <div className="flex flex-none flex-wrap items-end gap-x-3 gap-y-2">
+                  <form key={req.note ?? ""} action={applyPlanChange.bind(null, req.workspaceId, req.id, req.note)} className="flex flex-wrap items-end gap-2">
+                    <label className="flex flex-col gap-1">
+                      <span className="text-[11.5px]" style={{ color: "var(--ink-muted)" }}>Plan</span>
+                      <select name="plan" defaultValue={asked.plan ?? plan.key} className="input" style={{ ...field, width: 110 }}>
+                        {PLAN_KEYS.map((k) => (
+                          <option key={k} value={k}>{k}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <span className="text-[11.5px]" style={{ color: "var(--ink-muted)" }}>Minutes per month</span>
+                      <input name="customMinutes" type="number" min={1} step={1} defaultValue={Math.max(1, plan.monthlyMinutes)} title="Used for Custom" className="input" style={{ ...field, width: 120 }} />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <span className="text-[11.5px]" style={{ color: "var(--ink-muted)" }}>Add minutes this month</span>
+                      <input name="addMinutes" type="number" min={0} step={1} defaultValue={asked.minutes ?? 0} className="input" style={{ ...field, width: 120 }} />
+                    </label>
+                    <SubmitButton className="btn btn-primary btn-sm" pendingText="Applying…">Apply</SubmitButton>
+                  </form>
+                  <form action={dismissUpgradeRequest.bind(null, req.id, req.note)}>
+                    <button type="submit" className="py-[7px] text-[12px] font-medium" style={{ color: "var(--ink-muted)" }}>
+                      Dismiss
+                    </button>
+                  </form>
                 </div>
               </div>
-              <form action={applyPlanChange.bind(null, req.workspaceId, req.id)} className="flex flex-none flex-wrap items-center gap-2">
-                <input name="plan" defaultValue={req.workspace.plan} className="input" style={{ width: 110, fontSize: 13, padding: "7px 10px" }} />
-                <input name="callsLimit" type="number" min={1} defaultValue={req.workspace.callsLimit} className="input" style={{ width: 80, fontSize: 13, padding: "7px 10px" }} />
-                <button type="submit" className="btn btn-primary btn-sm">Apply</button>
-              </form>
-              <form action={dismissUpgradeRequest.bind(null, req.id)}>
-                <button type="submit" className="text-[12px] font-medium" style={{ color: "var(--ink-muted)" }}>
-                  Dismiss
-                </button>
-              </form>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     )}
@@ -454,6 +485,8 @@ export default async function AdminPage() {
           <tbody>
             {workspaces.map((w, i) => {
               const stats = activity[i];
+              const plan = planOf(w);
+              const planUsed = planMinutes.get(w.id) ?? 0;
               const cell = "border-b px-4 py-3.5 text-[13px]";
               const border = { borderColor: "var(--hairline-soft)" };
               const muted = { ...border, color: "var(--ink-muted)" };
@@ -465,7 +498,12 @@ export default async function AdminPage() {
                   <td className={`${cell} ${COLUMN_SHOW.owner}`} style={muted}>
                     <div className="max-w-[170px] truncate" title={w.users[0]?.email}>{w.users[0]?.email ?? "-"}</div>
                   </td>
-                  <td className={`${cell} ${COLUMN_SHOW.plan}`} style={border}>{w.plan}</td>
+                  <td className={`whitespace-nowrap ${cell} ${COLUMN_SHOW.plan}`} style={border}>
+                    {plan.name}
+                    <div className="font-mono-tab text-[12px]" style={{ color: planUsed > plan.allowance ? "var(--tone-urgent)" : "var(--ink-muted)" }}>
+                      {planUsed.toLocaleString("en-US")} / {plan.allowance.toLocaleString("en-US")} min
+                    </div>
+                  </td>
                   <td className={`font-mono-tab whitespace-nowrap ${cell}`} style={border}>
                     {(byWorkspace.get(w.id) ?? NO_USAGE).calls}
                     {(byWorkspaceMonth.get(w.id)?.calls ?? 0) > 0 && (

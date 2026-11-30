@@ -144,7 +144,6 @@ export async function POST(req: Request) {
       },
       include: { client: true, owner: { select: { name: true, email: true } }, calls: { select: { id: true } } },
     });
-    await prisma.workspace.update({ where: { id: workspaceId }, data: { callsUsedThisMonth: { increment: 1 } } });
     after(() =>
       finishTranscriptDeal({
         workspaceId,
@@ -187,7 +186,6 @@ export async function POST(req: Request) {
     },
     include: { client: true, owner: { select: { name: true, email: true } } },
   });
-  await prisma.workspace.update({ where: { id: workspaceId }, data: { callsUsedThisMonth: { increment: 1 } } });
   after(() => announceNewDeal(workspaceId, deal.id).catch((err) => reportError(err, "Integrations after an API deal", { dealId: deal.id })));
   return apiJson(serializeDeal(deal), 201);
 }

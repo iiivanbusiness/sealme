@@ -2,14 +2,17 @@
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { recordingCallTime } from "@/lib/call-time";
 import { formatFileSize, isRecordingFile, transcribeRecordingFile } from "@/lib/recording-upload";
 
 type Stage = { kind: "idle" } | { kind: "uploading"; progress: number; name: string; size: number } | { kind: "transcribing"; name: string; size: number } | { kind: "error"; message: string };
 
 // "Add a recording" on the Calls page: the file is transcribed straight
 // from the browser and the call lands in the inbox below, just like a call
-// from the phone will.
-export default function CallRecordingUploader({ addAction }: { addAction: (input: { transcript: string; seconds: number }) => Promise<void> }) {
+// from the phone will. The call's date is when it happened, guessed from
+// the file (an upload can be days old), so what was said on it ("next
+// Tuesday") is read from that day.
+export default function CallRecordingUploader({ addAction }: { addAction: (input: { transcript: string; seconds: number; startedAt?: string }) => Promise<void> }) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
   const [stage, setStage] = useState<Stage>({ kind: "idle" });
@@ -28,7 +31,8 @@ export default function CallRecordingUploader({ addAction }: { addAction: (input
         onProgress: (progress) => setStage({ kind: "uploading", progress, name: f.name, size: f.size }),
         onUploaded: () => setStage({ kind: "transcribing", name: f.name, size: f.size }),
       });
-      await addAction({ transcript: result.transcript, seconds: result.seconds });
+      const startedAt = recordingCallTime(f.lastModified, result.seconds, Date.now()).toISOString();
+      await addAction({ transcript: result.transcript, seconds: result.seconds, startedAt });
       setStage({ kind: "idle" });
       router.refresh();
     } catch (err) {

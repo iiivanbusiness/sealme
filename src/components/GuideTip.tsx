@@ -40,7 +40,7 @@ function tipFor(guide: string, pathname: string): Tip | null {
         ? { title: "Open a lead to see everything with them", body: "Each lead is one person, with every call you've had and every proposal and contract. Start a call and its lead shows up here." }
         : null;
     case "todo":
-      return pathname === "/dashboard"
+      return pathname === "/today"
         ? {
             title: "Your reminders",
             body: "Next steps agreed on a call show up here on their day, in the order your day happens. Tick them off as you go. A manager can switch to the team's list.",
@@ -69,7 +69,7 @@ function tipFor(guide: string, pathname: string): Tip | null {
 }
 
 // At the top of every page (no `at`), or placed next to what it's about
-// (`at` = the guide step, e.g. the reminders on the Dashboard).
+// (`at` = the guide step, e.g. the reminders on Next steps).
 export default function GuideTip({ at }: { at?: string }) {
   const pathname = usePathname();
   const params = useSearchParams();
@@ -98,7 +98,7 @@ export default function GuideTip({ at }: { at?: string }) {
         <div className="mt-1 max-w-[68ch] text-[13px] leading-relaxed" style={{ color: "var(--ink-muted)" }}>{tip.body}</div>
       </div>
       <div className="flex flex-none items-center gap-2">
-        <Link href="/dashboard#setup" className="btn btn-secondary btn-sm whitespace-nowrap">
+        <Link href="/dashboard?guide=open#setup" className="btn btn-secondary btn-sm whitespace-nowrap">
           Back to the guide
         </Link>
         <button type="button" onClick={close} className="btn btn-ghost btn-sm" aria-label="Close the tip">

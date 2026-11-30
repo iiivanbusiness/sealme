@@ -9,6 +9,8 @@ import { syncDealToHubspot } from "@/lib/hubspot";
 import { syncDealToSalesforce } from "@/lib/salesforce";
 import { reportError } from "@/lib/error-report";
 import { leadForClient } from "@/lib/client-lead";
+import { isValidTimeZone } from "@/lib/tasks";
+import { dayInZone } from "@/lib/viewer-time";
 
 // What every new deal sets off, however it was made: the deal.created
 // webhook, Slack, and the push to the workspace's CRM.
@@ -41,7 +43,12 @@ export async function finishTranscriptDeal(options: {
   const { workspaceId, dealId, callId, clientId, transcript, templateClauses, clientGiven } = options;
   try {
     const placeholderKeys = extractPlaceholderKeys(templateClauses);
-    const extracted = await extractDealFromTranscript(transcript, placeholderKeys);
+    // "We start Monday" counts from the day of the API's call on the deal
+    // owner's clock (UTC when there's no owner or their zone isn't known).
+    const call = await prisma.call.findUnique({ where: { id: callId }, select: { startedAt: true, deal: { select: { owner: { select: { timezone: true } } } } } });
+    const ownerZone = call?.deal.owner?.timezone;
+    const callDay = dayInZone(call?.startedAt ?? new Date(), ownerZone && isValidTimeZone(ownerZone) ? ownerZone : "UTC");
+    const extracted = await extractDealFromTranscript(transcript, placeholderKeys, { callDay });
     const { fieldRows, hasMissing, service, fee } = buildDealFieldRows(extracted, placeholderKeys);
     const clientFill = {
       ...(clientGiven.name ? {} : { name: extracted.clientName }),

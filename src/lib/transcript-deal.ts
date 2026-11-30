@@ -6,6 +6,8 @@ import { extractPlaceholderKeys } from "@/lib/contract";
 import { announceNewDeal } from "@/lib/api-deals";
 import { reportError } from "@/lib/error-report";
 import { fillKnownDetails } from "@/lib/known-details";
+import { isValidTimeZone } from "@/lib/tasks";
+import { dayInZone } from "@/lib/viewer-time";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -41,13 +43,25 @@ export async function createDealFromTranscriptText(options: {
   note?: { authorEmail: string; authorName: string; body: string } | null;
   // The lead and the call the deal was made from, and what it is.
   link?: { leadId: string; phoneCallId: string; kind: "proposal" | "contract" } | null;
+  // When the call happened, for the deal's own call: an uploaded recording
+  // can be days old, and "we start Monday" in the terms and "by Friday" in
+  // its action items are read from the call's day. Left out, it's now.
+  callTime?: { startedAt: Date; endedAt: Date } | null;
 }): Promise<TranscriptDeal> {
   const { workspaceId, knownClient } = options;
-  const template = await prisma.contractTemplate.findFirst({ where: { id: options.templateId, workspaceId } });
+  const [template, owner] = await Promise.all([
+    prisma.contractTemplate.findFirst({ where: { id: options.templateId, workspaceId } }),
+    options.ownerId ? prisma.user.findFirst({ where: { id: options.ownerId, workspaceId }, select: { timezone: true } }) : null,
+  ]);
   if (!template) throw new Error("Template not found");
+  // "We start Monday" counts from the day of the call on the deal owner's
+  // clock, the day its action items count from too. UTC when their zone
+  // isn't known.
+  const ownerZone = owner?.timezone;
+  const callDay = dayInZone(options.callTime?.startedAt ?? new Date(), ownerZone && isValidTimeZone(ownerZone) ? ownerZone : "UTC");
 
   const placeholderKeys = extractPlaceholderKeys(template.clauses);
-  const extracted = await extractDealFromTranscript(options.transcript, placeholderKeys);
+  const extracted = await extractDealFromTranscript(options.transcript, placeholderKeys, { callDay });
   const built = buildDealFieldRows(extracted, placeholderKeys);
 
   const clientName = knownClient?.name || extracted.clientName;
@@ -79,6 +93,8 @@ export async function createDealFromTranscriptText(options: {
     fieldRows = [...fieldRows, { groupLabel: meta.groupLabel, label: meta.label, fieldKey: "clientEmail", value: null, status: "missing", confidence: null, sourceQuote: null, orderIndex: fieldRows.length }];
   }
   const hasMissing = fieldRows.some((f) => f.status === "missing");
+  const now = new Date();
+  const callTime = options.callTime ?? { startedAt: now, endedAt: now };
 
   const deal = await prisma.$transaction(async (tx) => {
     const client =
@@ -108,12 +124,11 @@ export async function createDealFromTranscriptText(options: {
         source: options.dealSource,
         ...(options.link ? { leadId: options.link.leadId, phoneCallId: options.link.phoneCallId, kind: options.link.kind } : {}),
         fields: { create: fieldRows },
-        calls: { create: { transcript: options.transcript, source: options.callSource, endedAt: new Date() } },
+        calls: { create: { transcript: options.transcript, source: options.callSource, startedAt: callTime.startedAt, endedAt: callTime.endedAt } },
         ...(options.note ? { notes: { create: options.note } } : {}),
       },
       include: { calls: true },
     });
-    await tx.workspace.update({ where: { id: workspaceId }, data: { callsUsedThisMonth: { increment: 1 } } });
     return created;
   });
 

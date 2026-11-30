@@ -140,7 +140,12 @@ export async function deleteLeads(leadIds: string[]): Promise<{ deleted: number;
   ]);
   const contractIds = contracts.map((c) => c.id);
   await prisma.$transaction([
-    prisma.deal.updateMany({ where: { workspaceId: workspace.id, leadId: { in: ids }, trashedAt: null }, data: { trashedAt: new Date() } }),
+    // The write checks again that nothing went out: a send that landed
+    // after the read above keeps its contract out of the trash.
+    prisma.deal.updateMany({
+      where: { workspaceId: workspace.id, leadId: { in: ids }, trashedAt: null, OR: [{ contract: null }, { contract: { NOT: wentOutWhere } }] },
+      data: { trashedAt: new Date() },
+    }),
     // A draft waiting on a reviewer stops waiting: nothing is approved and
     // sent from the trash.
     prisma.reviewStep.deleteMany({ where: { contractId: { in: contractIds }, status: "pending" } }),
@@ -156,6 +161,7 @@ export async function deleteLeads(leadIds: string[]): Promise<{ deleted: number;
 
   revalidatePath("/leads");
   revalidatePath("/dashboard");
+  revalidatePath("/today");
   revalidatePath("/team");
   return { deleted: ids.length, kept, keptClients };
 }

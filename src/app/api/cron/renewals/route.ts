@@ -40,6 +40,27 @@ export async function GET(req: Request) {
 
   try {
     const now = new Date();
+
+    // The "this month" counters: extra call minutes bought for the month
+    // (bonusMinutes, see plans.ts) and the AI chat allowance. This job runs
+    // daily at 09:00 UTC, so the 1st of the month is the reset point. Minutes
+    // used aren't stored: they're counted from the calls (plan-usage.ts).
+    // It runs first, before anything slow or anything that can throw: on
+    // Hobby the job may start any time in its hour, and from 10:00 UTC on
+    // the 1st an admin may add minutes for the new month (admin/actions.ts),
+    // which a reset that ran late would wipe. This way a timeout or a crash
+    // further down can't skip it for the month either.
+    let monthlyReset = { workspaces: 0 };
+    if (now.getUTCDate() === 1) {
+      try {
+        const result = await prisma.workspace.updateMany({ data: { bonusMinutes: 0, aiChatMessagesUsedThisMonth: 0 } });
+        monthlyReset = { workspaces: result.count };
+      } catch (err) {
+        console.error("Monthly usage reset (piggybacked on renewals cron) crashed", err);
+        await reportError(err, "Monthly usage reset");
+      }
+    }
+
     const windowEnd = new Date(now.getTime() + WINDOW_DAYS * DAY_MS);
 
     const dueContracts = await prisma.contract.findMany({
@@ -229,20 +250,6 @@ export async function GET(req: Request) {
         });
       } catch (alertErr) {
         console.error("Failed to send admin alert email", alertErr);
-      }
-    }
-
-    // The "this month" counters (calls shown on Deals/Analytics, the AI chat
-    // allowance) had no reset at all, so they only ever grew. This job runs
-    // daily at 09:00 UTC, so the 1st of the month is the reset point.
-    let monthlyReset = { workspaces: 0 };
-    if (now.getUTCDate() === 1) {
-      try {
-        const result = await prisma.workspace.updateMany({ data: { callsUsedThisMonth: 0, aiChatMessagesUsedThisMonth: 0 } });
-        monthlyReset = { workspaces: result.count };
-      } catch (err) {
-        console.error("Monthly usage reset (piggybacked on renewals cron) crashed", err);
-        await reportError(err, "Monthly usage reset");
       }
     }
 

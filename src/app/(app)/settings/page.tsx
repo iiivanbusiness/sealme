@@ -5,7 +5,7 @@ import { requireWorkspaceId } from "@/lib/workspace";
 import { getSenderDomainStatus, type SenderDomainRecord } from "@/lib/sender-domain";
 import TwoFactorSettings from "@/components/TwoFactorSettings";
 import PhoneNumberSettings from "@/components/PhoneNumberSettings";
-import { isTelnyxConfigured } from "@/lib/telnyx";
+import { phoneCallsEnabled } from "@/lib/phone-calls";
 import { countryFromLocale } from "@/lib/phone-input";
 import { headers } from "next/headers";
 import { isPhoneApp } from "@/lib/phone-app-server";
@@ -22,6 +22,11 @@ import InviteTeammateForm from "@/components/InviteTeammateForm";
 import ScimSettingsPanel from "@/components/ScimSettingsPanel";
 import SsoSettingsPanel from "@/components/SsoSettingsPanel";
 import DeveloperSettingsLink from "@/components/DeveloperSettingsLink";
+import SettingsAdvanced from "@/components/SettingsAdvanced";
+import PlanSettings from "@/components/PlanSettings";
+import { planOf } from "@/lib/plans";
+import { minutesUsedThisMonth, nextMonthStart } from "@/lib/plan-usage";
+import { reportError } from "@/lib/error-report";
 import SlackSettingsPanel from "@/components/SlackSettingsPanel";
 import HubspotSettingsPanel from "@/components/HubspotSettingsPanel";
 import GohighlevelSettingsPanel from "@/components/GohighlevelSettingsPanel";
@@ -42,6 +47,7 @@ import {
   inviteTeammate,
   removeLogo,
   removeTeammate,
+  requestPlanChange,
   revokeScimToken,
   toggleSso,
   toggleWorkspaceFlag,
@@ -61,6 +67,7 @@ import { loadHubspotPipelines, saveHubspotStages } from "./hubspot-stage-actions
 import { connectGohighlevel, disconnectGohighlevel, setGohighlevelPipeline, toggleGohighlevel } from "./gohighlevel-actions";
 import { toggleDocusign, disconnectDocusign } from "./docusign-actions";
 import { toggleSalesforce, disconnectSalesforce } from "./salesforce-actions";
+import { advancedHint, advancedOpenByDefault } from "./advanced";
 
 function Toggle({ on, field }: { on: boolean; field: "notifyOnSigned" | "autoRemind" }) {
   return (
@@ -79,8 +86,9 @@ function Toggle({ on, field }: { on: boolean; field: "notifyOnSigned" | "autoRem
   );
 }
 
-// The person's own settings: their name, their phone number (for calls),
-// two-factor and deleting the account. All the iPhone app shows.
+// The person's own settings: their name, their phone number (only while
+// calls through SealMe are on, see phone-calls.ts), two-factor and deleting
+// the account. All the iPhone app shows.
 async function PersonalSettings({
   user,
   prospecting,
@@ -101,7 +109,7 @@ async function PersonalSettings({
         </div>
       </div>
 
-      {prospecting && (
+      {prospecting && phoneCallsEnabled() && (
         <div id="phone" className="glass-card glass-card-solid card-hover mb-4 max-w-[600px] scroll-mt-24">
           <div className="border-b px-[22px] py-4" style={{ borderColor: "var(--hairline)" }}>
             <h2 className="text-[15px] font-medium">Your phone number</h2>
@@ -110,7 +118,6 @@ async function PersonalSettings({
             <PhoneNumberSettings
               phone={user.phone}
               verified={Boolean(user.phoneVerifiedAt)}
-              canVerify={isTelnyxConfigured()}
               country={countryFromLocale((await headers()).get("accept-language")?.split(",")[0])?.code ?? "US"}
             />
           </div>
@@ -146,9 +153,9 @@ export const maxDuration = 60;
 export default async function SettingsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; error_detail?: string; slack_connected?: string }>;
+  searchParams: Promise<{ error?: string; error_detail?: string; slack_connected?: string; plan_requested?: string; plan_error?: string }>;
 }) {
-  const { error: connectError, error_detail: connectErrorDetail, slack_connected } = await searchParams;
+  const { error: connectError, error_detail: connectErrorDetail, slack_connected, plan_requested, plan_error } = await searchParams;
   const workspaceId = await requireWorkspaceId();
   const [workspace, session, roles, teams, reviewChains] = await Promise.all([
     // Only people still on the team: removed, deleted and SCIM-deactivated
@@ -189,12 +196,35 @@ export default async function SettingsPage({
   const roleOptions = roles.map((r) => ({ id: r.id, name: r.name }));
   const teammateOptions = workspace.users.map((u) => ({ id: u.id, name: u.name }));
   const teamOptions = teams.map((t) => ({ id: t.id, name: t.name }));
+  const advancedOpen = advancedOpenByDefault({ error: connectError, slackConnected: slack_connected });
+  const advancedSectionsHint = advancedHint([
+    { label: "roles", shown: canManageTeam },
+    { label: "teams", shown: canManageTeam },
+    { label: "review chains", shown: canManageWorkspacePerm },
+    { label: "approval backups", shown: Boolean(currentUser) },
+    { label: "sign-up domain and SCIM", shown: canManageWorkspacePerm },
+    { label: "single sign-on", shown: canManageWorkspacePerm },
+    { label: "Slack", shown: canManageWorkspacePerm },
+    { label: "sending domain", shown: true },
+  ]);
 
-  const delegationsRaw = await prisma.approvalDelegate.findMany({
-    where: canManageWorkspacePerm ? { workspaceId } : { workspaceId, OR: [{ fromUserId: currentUser?.id }, { toUserId: currentUser?.id }] },
-    include: { fromUser: { select: { name: true } }, toUser: { select: { name: true } } },
-    orderBy: { createdAt: "desc" },
-  });
+  const now = new Date();
+  const [delegationsRaw, minutesUsed, pendingPlanRequest] = await Promise.all([
+    prisma.approvalDelegate.findMany({
+      where: canManageWorkspacePerm ? { workspaceId } : { workspaceId, OR: [{ fromUserId: currentUser?.id }, { toUserId: currentUser?.id }] },
+      include: { fromUser: { select: { name: true } }, toUser: { select: { name: true } } },
+      orderBy: { createdAt: "desc" },
+    }),
+    // Settings > Plan, only for people who manage the workspace. Minutes that
+    // can't be counted leave out the usage line, never the whole page.
+    canManageWorkspacePerm
+      ? minutesUsedThisMonth(workspaceId, now).catch((err) => {
+          void reportError(err, "Settings plan minutes", { workspaceId });
+          return null;
+        })
+      : null,
+    canManageWorkspacePerm ? prisma.upgradeRequest.findFirst({ where: { workspaceId, status: "pending" }, select: { note: true }, orderBy: { createdAt: "desc" } }) : null,
+  ]);
   const delegations = delegationsRaw.map((d) => ({
     id: d.id,
     fromUserId: d.fromUserId,
@@ -296,6 +326,18 @@ export default async function SettingsPage({
       </div>
     </div>
 
+    {canManageWorkspacePerm && (
+      <PlanSettings
+        plan={planOf(workspace)}
+        minutesUsed={minutesUsed}
+        resetsOn={new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", timeZone: "UTC" }).format(nextMonthStart(now))}
+        requested={plan_requested === "1"}
+        error={plan_error ?? null}
+        pendingNote={pendingPlanRequest?.note ?? null}
+        action={requestPlanChange}
+      />
+    )}
+
     <div id="team" className="glass-card glass-card-solid card-hover mb-4 max-w-[600px] scroll-mt-24">
       <div className="border-b px-[22px] py-4" style={{ borderColor: "var(--hairline)" }}>
         <h2 className="text-[15px] font-medium">Team</h2>
@@ -328,173 +370,6 @@ export default async function SettingsPage({
         </div>
       </div>
     </div>
-
-    {canManageTeam && (
-      <div className="glass-card glass-card-solid card-hover mb-4 max-w-[600px]">
-        <div className="border-b px-[22px] py-4" style={{ borderColor: "var(--hairline)" }}>
-          <h2 className="text-[15px] font-medium">Roles &amp; permissions</h2>
-          <div className="mt-0.5 text-[12px]" style={{ color: "var(--ink-muted)" }}>
-            Owner always has every permission. Custom roles control what teammates can do elsewhere in the workspace.
-          </div>
-        </div>
-        <RolesManager
-          roles={roles.map((r) => ({
-            id: r.id,
-            name: r.name,
-            isOwner: r.isOwner,
-            canManageWorkspace: r.canManageWorkspace,
-            canManageTeam: r.canManageTeam,
-            canManageTemplates: r.canManageTemplates,
-            canApproveTemplates: r.canApproveTemplates,
-            canViewAllDeals: r.canViewAllDeals,
-            memberCount: r._count.users,
-          }))}
-          createRoleAction={createRole}
-          updateRoleAction={updateRole}
-          deleteRoleAction={deleteRole}
-        />
-      </div>
-    )}
-
-    {canManageTeam && (
-      <div className="glass-card glass-card-solid card-hover mb-4 max-w-[600px]">
-        <div className="border-b px-[22px] py-4" style={{ borderColor: "var(--hairline)" }}>
-          <h2 className="text-[15px] font-medium">Teams</h2>
-          <div className="mt-0.5 text-[12px]" style={{ color: "var(--ink-muted)" }}>
-            Organizational segments (e.g. &ldquo;Sales EMEA&rdquo;, &ldquo;Sales US&rdquo;). Assign teammates to one above, then give a team its own review chain below.
-          </div>
-        </div>
-        <TeamsManager
-          teams={teams.map((t) => ({ id: t.id, name: t.name, memberCount: t._count.users }))}
-          createTeamAction={createTeam}
-          deleteTeamAction={deleteTeam}
-        />
-      </div>
-    )}
-
-    {canManageWorkspacePerm && (
-      <div className="glass-card glass-card-solid card-hover mb-4 max-w-[600px]">
-        <div className="border-b px-[22px] py-4" style={{ borderColor: "var(--hairline)" }}>
-          <h2 className="text-[15px] font-medium">Review chains</h2>
-          <div className="mt-0.5 text-[12px]" style={{ color: "var(--ink-muted)" }}>
-            Contracts wait for every named reviewer in the matching chain to mark their step done, in order, before they go out to the client. Small deals can move fast, while big or team-specific ones pick up extra steps.
-          </div>
-        </div>
-        <ReviewChainManager
-          chains={reviewChains.map((c) => ({
-            id: c.id,
-            name: c.name,
-            order: c.order,
-            teamId: c.teamId,
-            teamName: c.team?.name ?? null,
-            minDealValue: c.minDealValue,
-            // A step can still name someone who has since left (SCIM, or
-            // they deleted their account), so say so and it gets replaced.
-            steps: c.steps.map((s) => ({
-              id: s.id,
-              order: s.order,
-              assigneeId: s.assigneeId,
-              assigneeName: s.assignee.name,
-              left: Boolean(s.assignee.deactivatedAt),
-            })),
-          }))}
-          teammates={teammateOptions}
-          teams={teamOptions}
-          createChainAction={createReviewChain}
-          deleteChainAction={deleteReviewChain}
-          moveChainAction={moveReviewChain}
-          addStepAction={addReviewChainStep}
-          removeStepAction={removeReviewChainStep}
-          moveStepAction={moveReviewChainStep}
-        />
-      </div>
-    )}
-
-    {currentUser && (
-      <div className="glass-card glass-card-solid card-hover mb-4 max-w-[600px]">
-        <div className="border-b px-[22px] py-4" style={{ borderColor: "var(--hairline)" }}>
-          <h2 className="text-[15px] font-medium">Approval backups</h2>
-          <div className="mt-0.5 text-[12px]" style={{ color: "var(--ink-muted)" }}>
-            Going on leave? Hand your approval authority to a teammate so a chain never gets stuck waiting on one person.
-          </div>
-        </div>
-        <ApprovalDelegatesPanel
-          currentUserId={currentUser.id}
-          teammates={workspace.users.map((u) => ({ id: u.id, name: u.name }))}
-          delegations={delegations}
-          isAdmin={canManageWorkspacePerm}
-          createDelegationAction={createDelegation}
-          revokeDelegationAction={revokeDelegation}
-        />
-      </div>
-    )}
-
-    {canManageWorkspacePerm && (
-      <div className="glass-card glass-card-solid card-hover mb-4 max-w-[600px]">
-        <div className="border-b px-[22px] py-4" style={{ borderColor: "var(--hairline)" }}>
-          <h2 className="text-[15px] font-medium">Access &amp; provisioning</h2>
-          <div className="mt-0.5 text-[12px]" style={{ color: "var(--ink-muted)" }}>
-            Control who can join, and let your IT team manage teammates automatically.
-          </div>
-        </div>
-        <ScimSettingsPanel
-          currentDomain={workspace.allowedEmailDomain}
-          hasScimToken={Boolean(workspace.scimTokenHash)}
-          scimBaseUrl={`${process.env.NEXT_PUBLIC_APP_URL ?? ""}/api/scim/v2`}
-          updateDomainAction={updateAllowedDomain}
-          generateTokenAction={generateScimToken}
-          revokeTokenAction={revokeScimToken}
-        />
-      </div>
-    )}
-
-    {canManageWorkspacePerm && (
-      <div className="glass-card glass-card-solid card-hover mb-4 max-w-[600px]">
-        <div className="border-b px-[22px] py-4" style={{ borderColor: "var(--hairline)" }}>
-          <h2 className="text-[15px] font-medium">Single sign-on</h2>
-          <div className="mt-0.5 text-[12px]" style={{ color: "var(--ink-muted)" }}>
-            {workspace.ssoEnabled ? (
-              <span className="chip chip-success" style={{ padding: "1px 8px" }}>Enabled</span>
-            ) : (
-              "Requires a verified email domain above, plus an OIDC app registered with your identity provider."
-            )}
-          </div>
-        </div>
-        <SsoSettingsPanel
-          ssoEnabled={workspace.ssoEnabled}
-          currentIssuer={workspace.ssoIssuer}
-          currentClientId={workspace.ssoClientId}
-          hasClientSecret={Boolean(workspace.ssoClientSecret)}
-          redirectUri={`${process.env.NEXT_PUBLIC_APP_URL ?? ""}/api/sso/callback`}
-          updateConfigAction={updateSsoConfig}
-          toggleAction={toggleSso}
-        />
-      </div>
-    )}
-
-    {canManageWorkspacePerm && (
-      <div className="glass-card glass-card-solid card-hover mb-4 max-w-[600px]">
-        <div className="border-b px-[22px] py-4" style={{ borderColor: "var(--hairline)" }}>
-          <h2 className="text-[15px] font-medium">Slack</h2>
-          <div className="mt-0.5 text-[12px]" style={{ color: "var(--ink-muted)" }}>
-            Post to a channel when a deal starts, a contract goes out or gets signed, or an approval is waiting on someone.
-          </div>
-        </div>
-        <SlackSettingsPanel
-          configured={isSlackConfigured()}
-          connected={Boolean(workspace.slackAccessToken)}
-          teamName={workspace.slackTeamName}
-          currentChannelId={workspace.slackChannelId}
-          currentChannelName={workspace.slackChannelName}
-          channels={slackChannels}
-          channelsError={slackChannelsError}
-          enabled={workspace.slackEnabled}
-          setChannelAction={setSlackChannel}
-          toggleAction={toggleSlack}
-          disconnectAction={disconnectSlack}
-        />
-      </div>
-    )}
 
     {canManageWorkspacePerm && (
       <div id="crm" className="glass-card glass-card-solid card-hover mb-4 max-w-[600px] scroll-mt-24">
@@ -625,101 +500,7 @@ export default async function SettingsPage({
 
     {canManageWorkspacePerm && <DeveloperSettingsLink />}
 
-    {currentUser && <PersonalSettings user={currentUser} prospecting onlyTeamManager={onlyTeamManager} />}
-
-    <div className="glass-card glass-card-solid card-hover mb-4 max-w-[600px]">
-      <div className="border-b px-[22px] py-4" style={{ borderColor: "var(--hairline)" }}>
-        <h2 className="text-[15px] font-medium">Sending domain</h2>
-      </div>
-      <div className="px-[22px] py-[18px]">
-        {!workspace.senderDomain ? (
-          <>
-            <p className="mb-3 text-[12.5px]" style={{ color: "var(--ink-muted)" }}>
-              Verify your own domain so contracts go out as you, not &ldquo;via SealMe&rdquo;.
-            </p>
-            <form action={connectSenderDomain} className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <input
-                name="mailbox"
-                defaultValue="hello"
-                placeholder="hello"
-                className="input"
-                style={{ fontSize: "13px", padding: "8px 11px", width: 110 }}
-              />
-              <span className="text-[13px]" style={{ color: "var(--ink-muted)" }}>@</span>
-              <input
-                name="domain"
-                required
-                placeholder="yourcompany.com"
-                className="input flex-1"
-                style={{ fontSize: "13px", padding: "8px 11px" }}
-              />
-              <button type="submit" className="btn btn-primary btn-sm">Connect</button>
-            </form>
-          </>
-        ) : workspace.senderDomainStatus === "verified" ? (
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <div className="chip chip-success">Verified ✓</div>
-              <div className="mt-2 text-[13px] font-medium">{workspace.senderEmail}</div>
-              <div className="text-[12px]" style={{ color: "var(--ink-muted)" }}>Contracts are sent from this address.</div>
-            </div>
-            <form action={disconnectSenderDomain}>
-              <button type="submit" className="btn btn-secondary btn-sm">Change</button>
-            </form>
-          </div>
-        ) : (
-          <>
-            <div className="mb-3 flex items-center justify-between gap-4">
-              <div>
-                <div className="text-[13.5px] font-medium">{workspace.senderDomain}</div>
-                <div className="text-[12px]" style={{ color: "var(--ink-muted)" }}>
-                  Add these DNS records at your domain host, then check verification.
-                </div>
-              </div>
-            </div>
-            {senderRecords.length > 0 && (
-              <div className="mb-3 overflow-x-auto rounded-[10px]" style={{ border: "1px solid var(--hairline)" }}>
-                <table className="w-full border-collapse text-[12px]">
-                  <thead>
-                    <tr>
-                      {["Type", "Name", "Value", "Status"].map((h) => (
-                        <th key={h} className="border-b px-3 py-2 text-left font-medium uppercase tracking-wide" style={{ color: "var(--ink-muted)", borderColor: "var(--hairline)" }}>
-                          {h}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {senderRecords.map((rec, i) => (
-                      <tr key={i}>
-                        <td className="font-mono-tab border-b px-3 py-2" style={{ borderColor: "var(--hairline-soft)" }}>{rec.type}</td>
-                        <td className="font-mono-tab border-b px-3 py-2 break-all" style={{ borderColor: "var(--hairline-soft)" }}>{rec.name}</td>
-                        <td className="font-mono-tab border-b px-3 py-2 break-all" style={{ borderColor: "var(--hairline-soft)" }}>{rec.value}</td>
-                        <td className="border-b px-3 py-2" style={{ borderColor: "var(--hairline-soft)" }}>
-                          <span className={`chip ${rec.status === "verified" ? "chip-success" : "chip-neutral"}`} style={{ fontSize: 11 }}>
-                            {rec.status}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            <div className="flex gap-2">
-              <form action={checkSenderDomainVerification}>
-                <button type="submit" className="btn btn-primary btn-sm">Check verification</button>
-              </form>
-              <form action={disconnectSenderDomain}>
-                <button type="submit" className="btn btn-secondary btn-sm">Start over</button>
-              </form>
-            </div>
-          </>
-        )}
-      </div>
-    </div>
-
-    <div className="glass-card glass-card-solid card-hover max-w-[600px] px-[22px] py-2">
+    <div className="glass-card glass-card-solid card-hover mb-4 max-w-[600px] px-[22px] py-2">
       <div className="flex items-center justify-between gap-4 border-b py-[15px]" style={{ borderColor: "var(--hairline-soft)" }}>
         <div>
           <div className="text-[13.5px] font-medium">Email me when a contract is signed</div>
@@ -752,6 +533,271 @@ export default async function SettingsPage({
         </form>
       </div>
     </div>
+
+    {currentUser && <PersonalSettings user={currentUser} prospecting onlyTeamManager={onlyTeamManager} />}
+
+    {/* Enterprise settings most workspaces never touch, closed at the bottom
+        so the everyday ones come first. Links into them still work. */}
+    <SettingsAdvanced defaultOpen={advancedOpen} hint={advancedSectionsHint}>
+      {canManageTeam && (
+        <div id="roles" className="glass-card glass-card-solid card-hover mb-4 max-w-[600px] scroll-mt-24">
+          <div className="border-b px-[22px] py-4" style={{ borderColor: "var(--hairline)" }}>
+            <h2 className="text-[15px] font-medium">Roles &amp; permissions</h2>
+            <div className="mt-0.5 text-[12px]" style={{ color: "var(--ink-muted)" }}>
+              Owner always has every permission. Custom roles control what teammates can do elsewhere in the workspace.
+            </div>
+          </div>
+          <RolesManager
+            roles={roles.map((r) => ({
+              id: r.id,
+              name: r.name,
+              isOwner: r.isOwner,
+              canManageWorkspace: r.canManageWorkspace,
+              canManageTeam: r.canManageTeam,
+              canManageTemplates: r.canManageTemplates,
+              canApproveTemplates: r.canApproveTemplates,
+              canViewAllDeals: r.canViewAllDeals,
+              memberCount: r._count.users,
+            }))}
+            createRoleAction={createRole}
+            updateRoleAction={updateRole}
+            deleteRoleAction={deleteRole}
+          />
+        </div>
+      )}
+
+      {canManageTeam && (
+        <div id="teams" className="glass-card glass-card-solid card-hover mb-4 max-w-[600px] scroll-mt-24">
+          <div className="border-b px-[22px] py-4" style={{ borderColor: "var(--hairline)" }}>
+            <h2 className="text-[15px] font-medium">Teams</h2>
+            <div className="mt-0.5 text-[12px]" style={{ color: "var(--ink-muted)" }}>
+              Organizational segments (e.g. &ldquo;Sales EMEA&rdquo;, &ldquo;Sales US&rdquo;). Assign teammates to one above, then give a team its own review chain below.
+            </div>
+          </div>
+          <TeamsManager
+            teams={teams.map((t) => ({ id: t.id, name: t.name, memberCount: t._count.users }))}
+            createTeamAction={createTeam}
+            deleteTeamAction={deleteTeam}
+          />
+        </div>
+      )}
+
+      {canManageWorkspacePerm && (
+        <div id="review-chains" className="glass-card glass-card-solid card-hover mb-4 max-w-[600px] scroll-mt-24">
+          <div className="border-b px-[22px] py-4" style={{ borderColor: "var(--hairline)" }}>
+            <h2 className="text-[15px] font-medium">Review chains</h2>
+            <div className="mt-0.5 text-[12px]" style={{ color: "var(--ink-muted)" }}>
+              Contracts wait for every named reviewer in the matching chain to mark their step done, in order, before they go out to the client. Small deals can move fast, while big or team-specific ones pick up extra steps.
+            </div>
+          </div>
+          <ReviewChainManager
+            chains={reviewChains.map((c) => ({
+              id: c.id,
+              name: c.name,
+              order: c.order,
+              teamId: c.teamId,
+              teamName: c.team?.name ?? null,
+              minDealValue: c.minDealValue,
+              // A step can still name someone who has since left (SCIM, or
+              // they deleted their account), so say so and it gets replaced.
+              steps: c.steps.map((s) => ({
+                id: s.id,
+                order: s.order,
+                assigneeId: s.assigneeId,
+                assigneeName: s.assignee.name,
+                left: Boolean(s.assignee.deactivatedAt),
+              })),
+            }))}
+            teammates={teammateOptions}
+            teams={teamOptions}
+            createChainAction={createReviewChain}
+            deleteChainAction={deleteReviewChain}
+            moveChainAction={moveReviewChain}
+            addStepAction={addReviewChainStep}
+            removeStepAction={removeReviewChainStep}
+            moveStepAction={moveReviewChainStep}
+          />
+        </div>
+      )}
+
+      {currentUser && (
+        <div id="approval-backups" className="glass-card glass-card-solid card-hover mb-4 max-w-[600px] scroll-mt-24">
+          <div className="border-b px-[22px] py-4" style={{ borderColor: "var(--hairline)" }}>
+            <h2 className="text-[15px] font-medium">Approval backups</h2>
+            <div className="mt-0.5 text-[12px]" style={{ color: "var(--ink-muted)" }}>
+              Going on leave? Hand your approval authority to a teammate so a chain never gets stuck waiting on one person.
+            </div>
+          </div>
+          <ApprovalDelegatesPanel
+            currentUserId={currentUser.id}
+            teammates={workspace.users.map((u) => ({ id: u.id, name: u.name }))}
+            delegations={delegations}
+            isAdmin={canManageWorkspacePerm}
+            createDelegationAction={createDelegation}
+            revokeDelegationAction={revokeDelegation}
+          />
+        </div>
+      )}
+
+      {canManageWorkspacePerm && (
+        <div id="access" className="glass-card glass-card-solid card-hover mb-4 max-w-[600px] scroll-mt-24">
+          <div className="border-b px-[22px] py-4" style={{ borderColor: "var(--hairline)" }}>
+            <h2 className="text-[15px] font-medium">Access &amp; provisioning</h2>
+            <div className="mt-0.5 text-[12px]" style={{ color: "var(--ink-muted)" }}>
+              Control who can join, and let your IT team manage teammates automatically.
+            </div>
+          </div>
+          <ScimSettingsPanel
+            currentDomain={workspace.allowedEmailDomain}
+            hasScimToken={Boolean(workspace.scimTokenHash)}
+            scimBaseUrl={`${process.env.NEXT_PUBLIC_APP_URL ?? ""}/api/scim/v2`}
+            updateDomainAction={updateAllowedDomain}
+            generateTokenAction={generateScimToken}
+            revokeTokenAction={revokeScimToken}
+          />
+        </div>
+      )}
+
+      {canManageWorkspacePerm && (
+        <div id="sso" className="glass-card glass-card-solid card-hover mb-4 max-w-[600px] scroll-mt-24">
+          <div className="border-b px-[22px] py-4" style={{ borderColor: "var(--hairline)" }}>
+            <h2 className="text-[15px] font-medium">Single sign-on</h2>
+            <div className="mt-0.5 text-[12px]" style={{ color: "var(--ink-muted)" }}>
+              {workspace.ssoEnabled ? (
+                <span className="chip chip-success" style={{ padding: "1px 8px" }}>Enabled</span>
+              ) : (
+                "Requires a verified email domain above, plus an OIDC app registered with your identity provider."
+              )}
+            </div>
+          </div>
+          <SsoSettingsPanel
+            ssoEnabled={workspace.ssoEnabled}
+            currentIssuer={workspace.ssoIssuer}
+            currentClientId={workspace.ssoClientId}
+            hasClientSecret={Boolean(workspace.ssoClientSecret)}
+            redirectUri={`${process.env.NEXT_PUBLIC_APP_URL ?? ""}/api/sso/callback`}
+            updateConfigAction={updateSsoConfig}
+            toggleAction={toggleSso}
+          />
+        </div>
+      )}
+
+      {canManageWorkspacePerm && (
+        <div id="slack" className="glass-card glass-card-solid card-hover mb-4 max-w-[600px] scroll-mt-24">
+          <div className="border-b px-[22px] py-4" style={{ borderColor: "var(--hairline)" }}>
+            <h2 className="text-[15px] font-medium">Slack</h2>
+            <div className="mt-0.5 text-[12px]" style={{ color: "var(--ink-muted)" }}>
+              Post to a channel when a deal starts, a contract goes out or gets signed, or an approval is waiting on someone.
+            </div>
+          </div>
+          <SlackSettingsPanel
+            configured={isSlackConfigured()}
+            connected={Boolean(workspace.slackAccessToken)}
+            teamName={workspace.slackTeamName}
+            currentChannelId={workspace.slackChannelId}
+            currentChannelName={workspace.slackChannelName}
+            channels={slackChannels}
+            channelsError={slackChannelsError}
+            enabled={workspace.slackEnabled}
+            setChannelAction={setSlackChannel}
+            toggleAction={toggleSlack}
+            disconnectAction={disconnectSlack}
+          />
+        </div>
+      )}
+
+      <div id="sending-domain" className="glass-card glass-card-solid card-hover mb-4 max-w-[600px] scroll-mt-24">
+        <div className="border-b px-[22px] py-4" style={{ borderColor: "var(--hairline)" }}>
+          <h2 className="text-[15px] font-medium">Sending domain</h2>
+        </div>
+        <div className="px-[22px] py-[18px]">
+          {!workspace.senderDomain ? (
+            <>
+              <p className="mb-3 text-[12.5px]" style={{ color: "var(--ink-muted)" }}>
+                Verify your own domain so contracts go out as you, not &ldquo;via SealMe&rdquo;.
+              </p>
+              <form action={connectSenderDomain} className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <input
+                  name="mailbox"
+                  defaultValue="hello"
+                  placeholder="hello"
+                  className="input"
+                  style={{ fontSize: "13px", padding: "8px 11px", width: 110 }}
+                />
+                <span className="text-[13px]" style={{ color: "var(--ink-muted)" }}>@</span>
+                <input
+                  name="domain"
+                  required
+                  placeholder="yourcompany.com"
+                  className="input flex-1"
+                  style={{ fontSize: "13px", padding: "8px 11px" }}
+                />
+                <button type="submit" className="btn btn-primary btn-sm">Connect</button>
+              </form>
+            </>
+          ) : workspace.senderDomainStatus === "verified" ? (
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <div className="chip chip-success">Verified ✓</div>
+                <div className="mt-2 text-[13px] font-medium">{workspace.senderEmail}</div>
+                <div className="text-[12px]" style={{ color: "var(--ink-muted)" }}>Contracts are sent from this address.</div>
+              </div>
+              <form action={disconnectSenderDomain}>
+                <button type="submit" className="btn btn-secondary btn-sm">Change</button>
+              </form>
+            </div>
+          ) : (
+            <>
+              <div className="mb-3 flex items-center justify-between gap-4">
+                <div>
+                  <div className="text-[13.5px] font-medium">{workspace.senderDomain}</div>
+                  <div className="text-[12px]" style={{ color: "var(--ink-muted)" }}>
+                    Add these DNS records at your domain host, then check verification.
+                  </div>
+                </div>
+              </div>
+              {senderRecords.length > 0 && (
+                <div className="mb-3 overflow-x-auto rounded-[10px]" style={{ border: "1px solid var(--hairline)" }}>
+                  <table className="w-full border-collapse text-[12px]">
+                    <thead>
+                      <tr>
+                        {["Type", "Name", "Value", "Status"].map((h) => (
+                          <th key={h} className="border-b px-3 py-2 text-left font-medium uppercase tracking-wide" style={{ color: "var(--ink-muted)", borderColor: "var(--hairline)" }}>
+                            {h}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {senderRecords.map((rec, i) => (
+                        <tr key={i}>
+                          <td className="font-mono-tab border-b px-3 py-2" style={{ borderColor: "var(--hairline-soft)" }}>{rec.type}</td>
+                          <td className="font-mono-tab border-b px-3 py-2 break-all" style={{ borderColor: "var(--hairline-soft)" }}>{rec.name}</td>
+                          <td className="font-mono-tab border-b px-3 py-2 break-all" style={{ borderColor: "var(--hairline-soft)" }}>{rec.value}</td>
+                          <td className="border-b px-3 py-2" style={{ borderColor: "var(--hairline-soft)" }}>
+                            <span className={`chip ${rec.status === "verified" ? "chip-success" : "chip-neutral"}`} style={{ fontSize: 11 }}>
+                              {rec.status}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <div className="flex gap-2">
+                <form action={checkSenderDomainVerification}>
+                  <button type="submit" className="btn btn-primary btn-sm">Check verification</button>
+                </form>
+                <form action={disconnectSenderDomain}>
+                  <button type="submit" className="btn btn-secondary btn-sm">Start over</button>
+                </form>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </SettingsAdvanced>
     </>
   );
 }

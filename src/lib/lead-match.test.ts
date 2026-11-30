@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { mergeList, pickLeadMatch } from "./lead-match";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const { db } = vi.hoisted(() => ({ db: { lead: { findMany: vi.fn() }, user: { findUnique: vi.fn() } } }));
+vi.mock("@/lib/db", () => ({ prisma: db }));
+
+import { findLeadForCall, mergeList, pickLeadMatch } from "./lead-match";
 import { overviewLines } from "./lead-overview";
 
 const lead = (id: string, o: Partial<{ name: string; company: string | null; email: string | null; phone: string | null; lastContactedAt: Date | null }> = {}) => ({
@@ -12,52 +16,54 @@ const lead = (id: string, o: Partial<{ name: string; company: string | null; ema
   updatedAt: new Date("2026-10-01T00:00:00Z"),
   ...o,
 });
-const probe = (o: Partial<{ name: string | null; company: string | null; email: string | null; phone: string | null }> = {}) => ({
-  name: "Megan Ellis",
-  company: "Brightwater Coffee Roasters",
-  email: null,
-  phone: null,
-  ...o,
+const probe = (o: Partial<{ email: string | null; phone: string | null }> = {}) => ({ email: null, phone: null, ...o });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  db.lead.findMany.mockResolvedValue([]);
+  db.user.findUnique.mockResolvedValue({ role: { canViewAllDeals: true } });
 });
 
 describe("pickLeadMatch", () => {
-  it("matches the same name at the same company, ignoring case and suffixes", () => {
-    const hit = pickLeadMatch([lead("a", { company: "Brightwater Coffee Roasters, Inc." })], probe({ name: "megan ellis", company: "brightwater coffee roasters" }));
-    expect(hit?.id).toBe("a");
+  it("settles it by email in any case, or by phone, whatever the name", () => {
+    expect(pickLeadMatch([lead("a", { email: "Megan@BW.example", name: "M. Ellis" })], probe({ email: "megan@bw.example" }))?.id).toBe("a");
+    expect(pickLeadMatch([lead("a", { phone: "+14155550100", company: null })], probe({ phone: "+14155550100" }))?.id).toBe("a");
   });
 
-  it("matches a shorter company name and a first name only at that company", () => {
-    expect(pickLeadMatch([lead("a")], probe({ name: "Megan", company: "Brightwater" }))?.id).toBe("a");
-  });
-
-  it("doesn't match the same name at a different company", () => {
-    expect(pickLeadMatch([lead("a")], probe({ company: "Northgate Fitness" }))).toBeNull();
-  });
-
-  it("doesn't match a different person at the same company", () => {
-    expect(pickLeadMatch([lead("a")], probe({ name: "Jordan Reyes" }))).toBeNull();
-  });
-
-  it("settles it by email or phone whatever the name", () => {
-    expect(pickLeadMatch([lead("a", { email: "megan@bw.example", name: "M. Ellis" })], probe({ name: "Meg", email: "megan@bw.example" }))?.id).toBe("a");
-    expect(pickLeadMatch([lead("a", { phone: "+14155550100", company: null })], probe({ name: null, company: null, phone: "+14155550100" }))?.id).toBe("a");
-  });
-
-  it("without a company needs the full name, not a first name", () => {
-    expect(pickLeadMatch([lead("a", { company: null })], probe({ company: null }))?.id).toBe("a");
-    expect(pickLeadMatch([lead("a", { company: null })], probe({ name: "Megan", company: null }))).toBeNull();
+  it("never goes by the name: the same name with another email or no email is someone else", () => {
+    expect(pickLeadMatch([lead("a", { email: "megan@bw.example" })], probe({ email: "megan@other.example" }))).toBeNull();
+    expect(pickLeadMatch([lead("a")], probe())).toBeNull();
   });
 
   it("picks the lead worked most recently when several match", () => {
     const hit = pickLeadMatch(
-      [lead("old", { lastContactedAt: new Date("2026-09-01T00:00:00Z") }), lead("new", { lastContactedAt: new Date("2026-10-06T00:00:00Z") })],
-      probe(),
+      [lead("old", { email: "megan@bw.example", lastContactedAt: new Date("2026-09-01T00:00:00Z") }), lead("new", { email: "megan@bw.example", lastContactedAt: new Date("2026-10-06T00:00:00Z") })],
+      probe({ email: "megan@bw.example" }),
     );
     expect(hit?.id).toBe("new");
   });
+});
 
-  it("returns nothing when the call named nobody", () => {
-    expect(pickLeadMatch([lead("a")], probe({ name: null }))).toBeNull();
+describe("findLeadForCall", () => {
+  it("looks only at email and phone, never the name", async () => {
+    db.lead.findMany.mockResolvedValue([lead("a", { email: "megan@bw.example" })]);
+    const hit = await findLeadForCall({ workspaceId: "w1", userId: "u1", excludeId: "l-new", probe: probe({ email: "megan@bw.example", phone: "+14155550100" }) });
+    expect(hit?.id).toBe("a");
+    const where = db.lead.findMany.mock.calls[0][0].where;
+    expect(where).toMatchObject({ workspaceId: "w1", id: { not: "l-new" } });
+    expect(where.AND[1]).toEqual({ OR: [{ email: { equals: "megan@bw.example", mode: "insensitive" } }, { phone: "+14155550100" }] });
+    expect(JSON.stringify(where)).not.toContain("name");
+  });
+
+  it("finds nothing, without looking, when the call heard no email or phone", async () => {
+    expect(await findLeadForCall({ workspaceId: "w1", userId: "u1", excludeId: "l-new", probe: probe() })).toBeNull();
+    expect(db.lead.findMany).not.toHaveBeenCalled();
+  });
+
+  it("looks only among the leads a rep can see", async () => {
+    db.user.findUnique.mockResolvedValue({ role: { canViewAllDeals: false } });
+    await findLeadForCall({ workspaceId: "w1", userId: "u1", excludeId: "l-new", probe: probe({ email: "megan@bw.example" }) });
+    expect(db.lead.findMany.mock.calls[0][0].where.AND[0]).toEqual({ OR: [{ ownerId: "u1" }, { tasks: { some: { assigneeId: "u1" } } }] });
   });
 });
 

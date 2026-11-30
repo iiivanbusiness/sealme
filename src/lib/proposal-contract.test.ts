@@ -33,6 +33,7 @@ vi.mock("@/lib/review", () => ({ requestOrSendReview }));
 // The server action's own surroundings.
 vi.mock("@/lib/api-deals", () => ({ announceNewDeal }));
 vi.mock("next/cache", () => ({ revalidatePath }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
 vi.mock("next/server", () => ({ after: (fn: () => unknown) => void afterCallbacks.push(fn) }));
 vi.mock("@/lib/workspace", () => ({ requireWorkspaceId: async () => "w1" }));
 vi.mock("@/lib/deal-visibility", () => ({ dealVisibilityFilter: async () => ({ where: { OR: [{ ownerId: "u1" }] }, userId: "u1" }) }));
@@ -68,7 +69,7 @@ function makeProposal(over: Record<string, unknown> = {}) {
     ],
     client: { id: "c1", name: "Jane Doe", company: "Acme Inc", email: "jane@acme.test", phone: "+15555550100", billingAddress: null },
     lead: { id: "l1", name: "Jane Doe", title: "VP Sales", email: "jane@acme.test", phone: "+15555550100" },
-    phoneCall: { id: "pc1", status: "processed", transcript: "We agreed on net 30.", templateId: null },
+    phoneCall: { id: "pc1", status: "processed", transcript: "We agreed on net 30.", templateId: null, startedAt: new Date("2026-11-06T16:00:00Z") },
     calls: [],
     derivedDeals: [],
     ...over,
@@ -172,12 +173,35 @@ describe("Contract from a proposal: terms", () => {
     expect(rowFor("clientSignerTitle")).toMatchObject({ value: "VP Sales", status: "confirmed" });
     // One reading, for just what's still unknown.
     expect(extractDealFromTranscript).toHaveBeenCalledTimes(1);
-    expect(extractDealFromTranscript).toHaveBeenCalledWith("We agreed on net 30.", ["paymentTerms", "governingLaw"]);
+    expect(extractDealFromTranscript).toHaveBeenCalledWith("We agreed on net 30.", ["paymentTerms", "governingLaw"], { callDay: "2026-11-06" });
     expect(rowFor("paymentTerms")).toMatchObject({ value: "Net 30", status: "extracted", sourceQuote: "We agreed on net 30.", confidence: 0.9 });
     expect(rowFor("governingLaw")).toMatchObject({ value: null, status: "missing", label: "Governing law", groupLabel: "Deal details" });
     // A shared field the proposal filled isn't read over.
     expect(rowFor("service")).toMatchObject({ value: "a twelve-week sales program", status: "confirmed" });
     expect(createdData().status).toBe("missing_info");
+  });
+
+  it("reads \"we start Monday\" from the call's day on the proposal owner's clock", async () => {
+    prisma.contractTemplate.findMany.mockResolvedValue([template("ct-a", ["clientName", "paymentTerms"])]);
+    extractDealFromTranscript.mockResolvedValue({ clientName: "Jane Doe", company: null, email: null, summary: null, fields: [] });
+    const callDaySent = () => extractDealFromTranscript.mock.calls.at(-1)?.[2];
+
+    // 5:30 PM on Friday Nov 6 in Los Angeles is already Saturday in UTC.
+    const startedAt = new Date("2026-11-07T01:30:00Z");
+    proposalIs(makeProposal({ owner: { timezone: "America/Los_Angeles" }, phoneCall: { ...makeProposal().phoneCall, startedAt } }));
+    await createContractFromProposal("p1", "u1");
+    expect(callDaySent()).toEqual({ callDay: "2026-11-06" });
+
+    // No owner: whoever clicked.
+    prisma.user.findFirst.mockResolvedValue({ id: "u1", workspaceId: "w1", teamId: "t1", email: "rep@agency.test", timezone: "Pacific/Auckland" });
+    proposalIs(makeProposal({ owner: null, phoneCall: { ...makeProposal().phoneCall, startedAt } }));
+    await createContractFromProposal("p1", "u1");
+    expect(callDaySent()).toEqual({ callDay: "2026-11-07" });
+
+    // No call on the lead: the deal's own first call.
+    proposalIs(makeProposal({ owner: null, phoneCall: null, phoneCallId: null, calls: [{ transcript: "Net 30, start Monday.", startedAt: new Date("2026-11-02T20:00:00Z") }, { transcript: "Later.", startedAt: new Date("2026-11-04T20:00:00Z") }] }));
+    await createContractFromProposal("p1", "u1");
+    expect(callDaySent()).toEqual({ callDay: "2026-11-03" });
   });
 
   it("leaves the gaps missing when reading the call fails", async () => {

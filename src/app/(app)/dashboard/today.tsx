@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/db";
 import { dayInZone, startOfDayInZone } from "@/lib/viewer-time";
 import { formatPhone } from "@/lib/phone";
-import { TASK_PRIORITY_CHIP, TASK_PRIORITY_LABEL, TASK_TYPE_LABEL } from "@/lib/tasks";
+import { dueOnDays, TASK_PRIORITY_CHIP, TASK_PRIORITY_LABEL, TASK_TYPE_LABEL, taskInZone, taskOnClock, widenForZones } from "@/lib/tasks";
 import { CALL_OUTCOME_CHIP, CALL_OUTCOME_LABEL } from "@/lib/call-outcomes";
 import { clockIn, planDay, type TodoTask } from "@/lib/todo";
 import { COUNTED_CALL_STATUSES } from "@/lib/analytics";
@@ -9,6 +9,7 @@ import { isSameCall, meetingsAhead } from "@/lib/meetings-ahead";
 import TodoList, { type TodoRow, type TodoView } from "@/components/dashboard/TodoList";
 import { createTodo, quickAssignLeads, searchTodoLeads, setTaskStatus } from "@/app/(app)/leads/task-actions";
 import { startLeadCall } from "@/app/(app)/leads/phone-actions";
+import { phoneCallsEnabled } from "@/lib/phone-calls";
 import { setTaskDigestEmail } from "@/app/(app)/preferences-actions";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -24,6 +25,7 @@ const taskSelect = {
   status: true,
   dueDate: true,
   dueTime: true,
+  timezone: true,
   priority: true,
   note: true,
   completedAt: true,
@@ -34,11 +36,15 @@ const taskSelect = {
 } as const;
 
 type Me = { id: string; name: string; taskDigestEmail: boolean };
+type DueGroup = { dueDate: Date; dueTime: string | null; timezone: string; _count: { _all: number } };
 
 // The day in one sentence, and the to-do list (Reminders, under Needs you
-// on the Dashboard) that stays short however much there is. The day's
-// numbers are on Analytics, what else waits on the viewer (approvals,
-// contracts, calls) is in Needs you, and today's meetings are in Coming up.
+// on Next steps, /today) that stays short however much there is. The day's
+// numbers are on the Dashboard and Analytics, what else waits on the viewer
+// (approvals, contracts, calls) is in Needs you, and the meetings are on the
+// Dashboard's calendar.
+// Every to-do's day and time is read on the viewer's clock (taskOnClock):
+// a call set for 14:00 in New York is at 11:00 for a rep in Los Angeles.
 //   view  "me", "team", or a teammate's id; whoever hands out work starts on
 //         the team, everyone else (and anyone alone in the workspace) only
 //         has their own
@@ -54,6 +60,18 @@ export async function todaySection(o: { workspaceId: string; me: Me; tz: string;
   // "N meetings in the next 7 days": today and the six after it.
   const WEEK_DAYS = 7;
   const weekEnd = new Date(todayDate.getTime() + WEEK_DAYS * DAY);
+  const key = (d: Date) => d.toISOString().slice(0, 10);
+  const onClock = <T extends TodoTask>(t: T) => taskOnClock(t, tz);
+  // Counts from a groupBy on the due day, time and zone, by the day each
+  // group falls on for the viewer.
+  const byDay = (groups: DueGroup[]) => {
+    const counts = new Map<string, number>();
+    for (const g of groups) {
+      const { day } = taskInZone(g, tz);
+      counts.set(day, (counts.get(day) ?? 0) + g._count._all);
+    }
+    return counts;
+  };
 
   const [members, freeLeads] = await Promise.all([
     prisma.user.findMany({ where: { workspaceId, deactivatedAt: null }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
@@ -82,6 +100,8 @@ export async function todaySection(o: { workspaceId: string; me: Me; tz: string;
   };
   const shortDay = (d: Date) => (d.getTime() === todayDate.getTime() - DAY ? "Yesterday" : d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }));
   const nowClock = clockIn(now, tz);
+  // A call to-do gets a Call button only while calls through SealMe are on.
+  const canCall = phoneCallsEnabled();
   const row = (t: TodoTask, opts: { time?: string | null; outcome?: string | null } = {}): TodoRow => {
     const finished = t.status !== "open";
     const late = !finished && (t.dueDate < todayDate || (t.dueDate.getTime() === todayDate.getTime() && Boolean(t.dueTime) && t.dueTime! < nowClock));
@@ -97,7 +117,7 @@ export async function todaySection(o: { workspaceId: string; me: Me; tz: string;
       status: finished ? (t.status as "done" | "skipped") : "open",
       chip: finished ? (outcome ?? { label: t.status === "done" ? "Done" : "Skipped", cls: t.status === "done" ? "chip-success" : "chip-neutral" }) : priority,
       taskId: t.id,
-      call: !finished && isMe && t.lead?.phone && t.type !== "other" ? { leadId: t.lead.id, leadName: t.lead.name, phone: formatPhone(t.lead.phone) } : null,
+      call: canCall && !finished && isMe && t.lead?.phone && t.type !== "other" ? { leadId: t.lead.id, leadName: t.lead.name, phone: formatPhone(t.lead.phone) } : null,
       icon: "task",
     };
   };
@@ -106,8 +126,8 @@ export async function todaySection(o: { workspaceId: string; me: Me; tz: string;
   let mine = { left: 0, late: 0, meetings: 0 };
 
   if (subject) {
-    const [open, doneTasks, doneCount, calls, upcomingCounts, upcomingTasks, events] = await Promise.all([
-      prisma.task.findMany({ where: { workspaceId, assigneeId: subject.id, status: "open", dueDate: { lt: tomorrowDate } }, select: taskSelect, take: 5000 }),
+    const [savedOpen, doneTasks, doneCount, calls, upcomingGroups, savedUpcoming, events] = await Promise.all([
+      prisma.task.findMany({ where: { workspaceId, assigneeId: subject.id, status: "open", ...dueOnDays({ lt: tomorrowDate }) }, select: taskSelect, take: 5000 }),
       prisma.task.findMany({ where: { workspaceId, assigneeId: subject.id, status: { in: ["done", "skipped"] }, completedAt: { gte: dayStart } }, select: taskSelect, orderBy: { completedAt: "desc" }, take: LIST_CAP }),
       prisma.task.count({ where: { workspaceId, assigneeId: subject.id, status: { in: ["done", "skipped"] }, completedAt: { gte: dayStart } } }),
       prisma.phoneCall.findMany({
@@ -116,16 +136,21 @@ export async function todaySection(o: { workspaceId: string; me: Me; tz: string;
         orderBy: { startedAt: "desc" },
         take: 300,
       }),
-      prisma.task.groupBy({ by: ["dueDate"], where: { workspaceId, assigneeId: subject.id, status: "open", dueDate: { gte: tomorrowDate, lt: horizon } }, _count: { _all: true } }),
-      prisma.task.findMany({ where: { workspaceId, assigneeId: subject.id, status: "open", dueDate: { gte: tomorrowDate, lt: horizon } }, select: taskSelect, orderBy: [{ dueDate: "asc" }, { dueTime: "asc" }], take: 300 }),
+      prisma.task.groupBy({ by: ["dueDate", "dueTime", "timezone"], where: { workspaceId, assigneeId: subject.id, status: "open", ...dueOnDays({ gte: tomorrowDate, lt: horizon }) }, _count: { _all: true } }),
+      prisma.task.findMany({ where: { workspaceId, assigneeId: subject.id, status: "open", ...dueOnDays({ gte: tomorrowDate, lt: horizon }) }, select: taskSelect, orderBy: [{ dueDate: "asc" }, { dueTime: "asc" }], take: 300 }),
       // The workspace calendar is the managers' to read; reps get their
       // meetings as sales call to-dos. Only the coming days get a chip
-      // (today's meetings are in Coming up); the sentence counts today too.
+      // (today's meetings are on the Dashboard's calendar); the sentence
+      // counts today too.
       isMe && canAssign
         ? prisma.calendarEvent.findMany({ where: { workspaceId, startTime: { gte: dayStart, lt: new Date(dayStart.getTime() + 8 * DAY) } }, select: { id: true, title: true, clientName: true, attendeeEmail: true, startTime: true, durationMinutes: true }, orderBy: { startTime: "asc" } })
         : [],
     ]);
 
+    // The queries read timed to-dos a little wider (dueOnDays); here each
+    // lands on its day for the viewer.
+    const open = savedOpen.map(onClock).filter((t) => t.dueDate < tomorrowDate);
+    const upcomingTasks = savedUpcoming.map(onClock).filter((t) => t.dueDate >= tomorrowDate && t.dueDate < horizon);
     const plan = planDay({ open, now, today, tz, queueMode });
     // A meeting that's also a sales call to-do shows once, as the to-do.
     const allTasks = [...open, ...upcomingTasks];
@@ -154,25 +179,25 @@ export async function todaySection(o: { workspaceId: string; me: Me; tz: string;
     ].sort((a, b) => (b.time ?? "").localeCompare(a.time ?? ""));
 
     // The next week, one chip per day, opened on demand.
-    const countByDay = new Map(upcomingCounts.map((g) => [g.dueDate.toISOString().slice(0, 10), g._count._all]));
+    const countByDay = new Map([...byDay(upcomingGroups)].filter(([day]) => day >= key(tomorrowDate) && day < key(horizon)));
     const itemsByDay = new Map<string, { time: string; title: string }[]>();
     for (const t of upcomingTasks) {
-      const key = t.dueDate.toISOString().slice(0, 10);
-      itemsByDay.set(key, [...(itemsByDay.get(key) ?? []), { time: t.dueTime ?? "", title: title(t) }]);
+      const day = key(t.dueDate);
+      itemsByDay.set(day, [...(itemsByDay.get(day) ?? []), { time: t.dueTime ?? "", title: title(t) }]);
     }
     for (const e of events) {
-      const key = dayInZone(e.startTime, tz);
-      if (key <= today || isTodo(e)) continue;
-      itemsByDay.set(key, [...(itemsByDay.get(key) ?? []), { time: clockIn(e.startTime, tz), title: e.title }]);
-      countByDay.set(key, (countByDay.get(key) ?? 0) + 1);
+      const day = dayInZone(e.startTime, tz);
+      if (day <= today || isTodo(e)) continue;
+      itemsByDay.set(day, [...(itemsByDay.get(day) ?? []), { time: clockIn(e.startTime, tz), title: e.title }]);
+      countByDay.set(day, (countByDay.get(day) ?? 0) + 1);
     }
     const days = [...countByDay.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([key, count]) => ({
-        key,
-        label: key === tomorrowDate.toISOString().slice(0, 10) ? "Tomorrow" : `${new Date(`${key}T00:00:00Z`).toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" })} ${Number(key.slice(8))}`,
+      .map(([day, count]) => ({
+        key: day,
+        label: day === key(tomorrowDate) ? "Tomorrow" : `${new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" })} ${Number(day.slice(8))}`,
         count,
-        items: (itemsByDay.get(key) ?? []).sort((a, b) => (a.time || "99:99").localeCompare(b.time || "99:99")).slice(0, 20),
+        items: (itemsByDay.get(day) ?? []).sort((a, b) => (a.time || "99:99").localeCompare(b.time || "99:99")).slice(0, 20),
       }));
 
     const nextIsQueued = Boolean(plan.next && plan.next.type === "cold_call" && !plan.next.dueTime && plan.next.dueDate.getTime() === todayDate.getTime());
@@ -198,27 +223,44 @@ export async function todaySection(o: { workspaceId: string; me: Me; tz: string;
     }
   } else {
     // The team: one line per person, never one per to-do.
-    const [openToday, late, doneToday, nexts] = await Promise.all([
-      prisma.task.groupBy({ by: ["assigneeId"], where: { workspaceId, status: "open", dueDate: todayDate }, _count: { _all: true } }),
-      prisma.task.groupBy({ by: ["assigneeId"], where: { workspaceId, status: "open", dueDate: { lt: todayDate } }, _count: { _all: true } }),
+    const [openGroups, doneToday, nexts] = await Promise.all([
+      prisma.task.groupBy({ by: ["assigneeId", "dueDate", "dueTime", "timezone"], where: { workspaceId, status: "open", ...dueOnDays({ lt: tomorrowDate }) }, _count: { _all: true } }),
       prisma.task.groupBy({ by: ["assigneeId"], where: { workspaceId, status: { in: ["done", "skipped"] }, completedAt: { gte: dayStart } }, _count: { _all: true } }),
+      // Each person's next: their first to-do set for a time today on the
+      // viewer's clock, else the first one with no time.
       Promise.all(
-        members.map((m) =>
-          prisma.task.findFirst({
-            where: { workspaceId, assigneeId: m.id, status: "open", dueDate: todayDate },
-            select: taskSelect,
-            orderBy: [{ dueTime: { sort: "asc", nulls: "last" } }, { createdAt: "asc" }],
-          }),
-        ),
+        members.map(async (m) => {
+          const [timed, untimed] = await Promise.all([
+            prisma.task.findMany({
+              where: { workspaceId, assigneeId: m.id, status: "open", dueTime: { not: null }, dueDate: widenForZones({ gte: todayDate, lt: tomorrowDate }) },
+              select: taskSelect,
+              orderBy: [{ dueDate: "asc" }, { dueTime: "asc" }],
+              take: 200,
+            }),
+            prisma.task.findFirst({ where: { workspaceId, assigneeId: m.id, status: "open", dueTime: null, dueDate: todayDate }, select: taskSelect, orderBy: { createdAt: "asc" } }),
+          ]);
+          const onToday = timed.map(onClock).filter((t) => t.dueDate.getTime() === todayDate.getTime());
+          return onToday.sort((a, b) => a.dueTime!.localeCompare(b.dueTime!) || a.createdAt.getTime() - b.createdAt.getTime())[0] ?? untimed;
+        }),
       ),
     ]);
+    // Open to-dos per person: late (from a day before today for the
+    // viewer) and today's.
+    const late = new Map<string, number>();
+    const openToday = new Map<string, number>();
+    for (const g of openGroups) {
+      if (!g.assigneeId) continue;
+      const { day } = taskInZone(g, tz);
+      const into = day < today ? late : day === today ? openToday : null;
+      into?.set(g.assigneeId, (into.get(g.assigneeId) ?? 0) + g._count._all);
+    }
     const count = (rows: { assigneeId: string | null; _count: { _all: number } }[], id: string) => rows.find((r) => r.assigneeId === id)?._count._all ?? 0;
     const people = members
       .map((m, i) => {
         const done = count(doneToday, m.id);
-        const left = count(openToday, m.id);
+        const left = openToday.get(m.id) ?? 0;
         const next = nexts[i];
-        return { id: m.id, name: m.id === me.id ? "You" : m.name, done, total: done + left, late: count(late, m.id), next: next ? `${next.dueTime ? `${next.dueTime} ` : ""}${title(next)}` : null };
+        return { id: m.id, name: m.id === me.id ? "You" : m.name, done, total: done + left, late: late.get(m.id) ?? 0, next: next ? `${next.dueTime ? `${next.dueTime} ` : ""}${title(next)}` : null };
       })
       .filter((p) => p.total > 0 || p.late > 0 || p.id !== me.id)
       .sort((a, b) => b.late - a.late || b.total - a.total || a.name.localeCompare(b.name));
@@ -228,18 +270,19 @@ export async function todaySection(o: { workspaceId: string; me: Me; tz: string;
 
   // Looking at the team or a teammate, the sentence is still the viewer's.
   if (!isMe) {
-    const [myOpen, myCalls, myEvents] = await Promise.all([
-      prisma.task.groupBy({ by: ["dueDate"], where: { workspaceId, assigneeId: me.id, status: "open", dueDate: { lt: tomorrowDate } }, _count: { _all: true } }),
-      prisma.task.findMany({ where: { workspaceId, assigneeId: me.id, status: "open", type: "sales_call", dueDate: { gte: todayDate, lt: weekEnd } }, select: { id: true, dueDate: true, dueTime: true, lead: { select: { name: true, email: true } } }, take: 300 }),
+    const [myGroups, myCalls, myEvents] = await Promise.all([
+      prisma.task.groupBy({ by: ["dueDate", "dueTime", "timezone"], where: { workspaceId, assigneeId: me.id, status: "open", ...dueOnDays({ lt: tomorrowDate }) }, _count: { _all: true } }),
+      // meetingsAhead reads each call on the viewer's clock.
+      prisma.task.findMany({ where: { workspaceId, assigneeId: me.id, status: "open", type: "sales_call", ...dueOnDays({ gte: todayDate, lt: weekEnd }) }, select: { id: true, dueDate: true, dueTime: true, timezone: true, lead: { select: { name: true, email: true } } }, take: 300 }),
       // Whoever hands out work reads the workspace calendar (see above).
       canAssign
         ? prisma.calendarEvent.findMany({ where: { workspaceId, startTime: { gte: dayStart, lt: new Date(dayStart.getTime() + 8 * DAY) } }, select: { id: true, clientName: true, attendeeEmail: true, startTime: true, durationMinutes: true }, orderBy: { startTime: "asc" }, take: 300 })
         : [],
     ]);
-    const sum = (rows: typeof myOpen) => rows.reduce((s, g) => s + g._count._all, 0);
+    const myDays = [...byDay(myGroups)];
     mine = {
-      left: sum(myOpen.filter((g) => g.dueDate.getTime() === todayDate.getTime())),
-      late: sum(myOpen.filter((g) => g.dueDate < todayDate)),
+      left: myDays.filter(([day]) => day === today).reduce((s, [, c]) => s + c, 0),
+      late: myDays.filter(([day]) => day < today).reduce((s, [, c]) => s + c, 0),
       meetings: meetingsAhead({ events: myEvents, calls: myCalls, now, tz, days: WEEK_DAYS }),
     };
   }

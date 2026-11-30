@@ -23,6 +23,18 @@ const TARGET_STAGE: Record<string, string> = {
 // from this call" in the Calls inbox); the call fills in the real name.
 export const NEW_LEAD_NAME = "New lead from a call";
 
+// Set on a call's extracted when Start a call made its lead from a name the
+// rep typed (see saveCall), to that lead's id. That lead has no email or
+// phone yet, so the call may still turn out to be with someone on file. The
+// id, not just a flag: a call processed again on a lead the rep picked in
+// the Calls inbox is on that lead, which nothing may move or delete.
+// Writing the call up replaces extracted, so it's read before that.
+export const LEAD_FROM_NAME = "leadFromName";
+
+export function leadFromName(extracted: unknown, leadId: string): boolean {
+  return Boolean(extracted && typeof extracted === "object" && !Array.isArray(extracted) && (extracted as Record<string, unknown>)[LEAD_FROM_NAME] === leadId);
+}
+
 // The client a document made during a call goes to while that lead has no
 // name yet (see live-call.ts); the call renames it once it hears one.
 export const PLACEHOLDER_CLIENT = "New client";
@@ -93,8 +105,18 @@ type ApplyColdCall = {
 // task on this lead is marked done, and an agreed next step becomes a task
 // on its day. Used by "Add transcript" on a lead and by the Calls inbox.
 export async function applyColdCall({ workspaceId, userId, lead: given, transcript, timeZone, phoneCallId, source = "paste", mode = "cold", closesMeeting = false, deferCompleted = false }: ApplyColdCall): Promise<ColdCallSummary> {
-  const today = dayInZone(new Date(), timeZone);
-  const result = await extractColdCall(transcript, given, today);
+  const asked = new Date();
+  // A call that's saved already says when it happened (an uploaded recording
+  // can be days old) and whether its lead came from a typed name. Read
+  // before the call below is written over.
+  const before = phoneCallId ? await prisma.phoneCall.findUnique({ where: { id: phoneCallId }, select: { startedAt: true, extracted: true } }) : null;
+  const callAt = before && before.startedAt < asked ? before.startedAt : asked;
+  const today = dayInZone(asked, timeZone);
+  // "Next Tuesday" on a call from last week is counted from that day.
+  const result = await extractColdCall(transcript, given, dayInZone(callAt, timeZone));
+  // After the model call, which can take a while: processedAt and the
+  // follow-up saved with it then land moments apart, which is how moving
+  // the call (moveCallToLead) and the CRM push find the follow-up it set.
   const now = new Date();
   const reached = !UNREACHED_OUTCOMES.has(result.outcome);
 
@@ -103,49 +125,58 @@ export async function applyColdCall({ workspaceId, userId, lead: given, transcri
   const email = heardEmail ?? given.email ?? null;
   const phone = normalizePhone(result.phone) ?? given.phone ?? null;
 
-  // A call that made its own placeholder lead may turn out to be with
-  // someone already on file (a second call with the same client). Then it
-  // goes on that lead, and the placeholder goes away: one lead per client.
+  // A call that made its own lead before it knew who it was with (left
+  // blank: the placeholder; or just a typed name) may turn out to be with
+  // someone already on file (a second call with the same client). Only the
+  // email or phone it heard settles that, never the name. Then it goes on
+  // that lead, and the lead it made goes away: one lead per client.
+  const typedName = given.name !== NEW_LEAD_NAME && leadFromName(before?.extracted, given.id);
   const match =
-    given.name === NEW_LEAD_NAME && reached
-      ? await findLeadForCall({
-          workspaceId,
-          userId,
-          excludeId: given.id,
-          placeholderName: NEW_LEAD_NAME,
-          probe: { name: result.contactName, company: result.company, email, phone },
-          call: [result.contactName && `Prospect: ${result.contactName}${result.title ? `, ${result.title}` : ""}${result.company ? ` at ${result.company}` : ""}`, result.summary, result.notes]
-            .filter(Boolean)
-            .join("\n"),
-        })
+    (given.name === NEW_LEAD_NAME || typedName) && reached
+      ? await findLeadForCall({ workspaceId, userId, excludeId: given.id, probe: { email, phone } })
       : null;
   const lead = match ?? given;
-  // The model only saw the empty placeholder, so its lists hold just this
-  // call; the lead's own lists are kept alongside.
+  // The model only saw the lead this call made, with nothing on it, so its
+  // lists hold just this call; the lead's own lists are kept alongside.
   if (match) {
     result.painPoints = mergeList(result.painPoints, match.painPoints);
     result.objections = mergeList(result.objections, match.objections);
   }
 
-  const moves = leadAfterCall(lead, result.outcome);
+  // An older call (an upload of last week's call, written up after a newer
+  // one on this lead) is just history, the same as moving one onto a lead
+  // (see moveCallToLead): what the newer call left on the lead stays, and
+  // this one only fills in what's still blank. Its own notes are saved all
+  // the same. Only a call saved before this can be older: a new one is now.
+  const older = before
+    ? Boolean(await prisma.phoneCall.findFirst({ where: { leadId: lead.id, status: "processed", id: { not: phoneCallId }, startedAt: { gt: callAt } }, select: { id: true } }))
+    : false;
+  const blank = (value: string | boolean | null) => !older || (value ?? "") === "";
+
+  const moves = older ? {} : leadAfterCall(lead, result.outcome);
   const stage = moves.stage ?? null;
   const nextStepAt = result.nextStepDate && isValidDay(result.nextStepDate) ? new Date(`${result.nextStepDate}T00:00:00Z`) : null;
 
+  // A task made after the call happened can't be what the call did (an
+  // older call uploaded today never closes the follow-up a newer one set).
   const closable = await prisma.task.findFirst({
-    where: { leadId: lead.id, assigneeId: userId, status: "open", type: { in: ["cold_call", "follow_up"] } },
+    where: { leadId: lead.id, assigneeId: userId, status: "open", type: { in: ["cold_call", "follow_up"] }, createdAt: { lte: callAt } },
     orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }],
     select: { id: true, type: true },
   });
   // A call that makes a proposal or contract is the meeting: the rep's
   // meetings with this lead are done.
   const meetings = closesMeeting
-    ? await prisma.task.findMany({ where: { leadId: lead.id, assigneeId: userId, status: "open", type: "sales_call" }, select: { id: true } })
+    ? await prisma.task.findMany({ where: { leadId: lead.id, assigneeId: userId, status: "open", type: "sales_call", createdAt: { lte: callAt } }, select: { id: true } })
     : [];
 
   // A meeting becomes a sales call on its day; anything else agreed for a
-  // later day becomes a follow-up. Not when it's already on the list.
+  // later day becomes a follow-up. Not when it's already on the list, not
+  // for a day that's already gone (an older call uploaded today), and not
+  // from an older call when the lead has a next step already (the newer
+  // call's).
   let followUp: ColdCallSummary["followUp"] = null;
-  if (nextStepAt && result.nextStepDate! > today && ["meeting_booked", "interested", "follow_up"].includes(result.outcome)) {
+  if (nextStepAt && result.nextStepDate! > today && blank(lead.nextStep) && ["meeting_booked", "interested", "follow_up"].includes(result.outcome)) {
     const type = result.outcome === "meeting_booked" ? "sales_call" : "follow_up";
     // The task this call closes doesn't count: a call that confirms the same
     // next step leaves it on the list.
@@ -184,23 +215,27 @@ export async function applyColdCall({ workspaceId, userId, lead: given, transcri
   // has it (no deal, no lead, no portal link, no CRM record).
   const strayClientId = matchClientId && given.convertedClientId && given.convertedClientId !== matchClientId ? given.convertedClientId : null;
 
+  // An older call (an upload from last week) never moves the last contact
+  // back.
+  const contacted = lead.lastContactedAt && lead.lastContactedAt > callAt ? {} : { lastContactedAt: callAt };
+
   const leadData = {
     ...(lead.name === NEW_LEAD_NAME && result.contactName ? { name: result.contactName.slice(0, 200) } : {}),
     // The client a document made during the call went to comes along.
     ...(match && !matchClientId && given.convertedClientId ? { convertedClientId: given.convertedClientId } : {}),
-    summary: result.summary || lead.summary,
-    // Stage, and on or off Active.
+    summary: older ? lead.summary || result.summary || null : result.summary || lead.summary,
+    // Stage, and on or off Active (never for an older call).
     ...moves,
     // Any call counts as activity, picked up or not: the lead isn't idle.
     lastActivityAt: now,
     ...(reached
       ? {
-          lastContactedAt: now,
-          ...(result.interest ? { interest: result.interest } : {}),
-          ...(result.isDecisionMaker !== null ? { isDecisionMaker: result.isDecisionMaker } : {}),
-          ...(result.painPoints ? { painPoints: result.painPoints } : {}),
-          ...(result.objections ? { objections: result.objections } : {}),
-          ...(result.nextStep ? { nextStep: result.nextStep, nextStepAt } : {}),
+          ...contacted,
+          ...(result.interest && blank(lead.interest) ? { interest: result.interest } : {}),
+          ...(result.isDecisionMaker !== null && blank(lead.isDecisionMaker) ? { isDecisionMaker: result.isDecisionMaker } : {}),
+          ...(result.painPoints && blank(lead.painPoints) ? { painPoints: result.painPoints } : {}),
+          ...(result.objections && blank(lead.objections) ? { objections: result.objections } : {}),
+          ...(result.nextStep && blank(lead.nextStep) ? { nextStep: result.nextStep, nextStepAt } : {}),
           // Details someone typed in by hand are never overwritten.
           ...(!lead.title && result.title ? { title: result.title } : {}),
           ...(!lead.company && result.company ? { company: result.company } : {}),
@@ -213,7 +248,7 @@ export async function applyColdCall({ workspaceId, userId, lead: given, transcri
   const saved = await prisma.$transaction([
     phoneCallId
       ? prisma.phoneCall.update({ where: { id: phoneCallId }, data: callData })
-      : prisma.phoneCall.create({ data: { ...callData, ...usage, workspaceId, userId, source, startedAt: now } }),
+      : prisma.phoneCall.create({ data: { ...callData, ...usage, workspaceId, userId, source, startedAt: callAt } }),
     prisma.lead.update({ where: { id: lead.id }, data: leadData }),
     ...(closable ? [prisma.task.update({ where: { id: closable.id }, data: { status: "done", completedAt: now } })] : []),
     ...(meetings.length ? [prisma.task.updateMany({ where: { id: { in: meetings.map((t) => t.id) }, status: "open" }, data: { status: "done", completedAt: now } })] : []),
@@ -230,7 +265,12 @@ export async function applyColdCall({ workspaceId, userId, lead: given, transcri
           prisma.deal.updateMany({ where: { phoneCallId, leadId: given.id }, data: { leadId: lead.id } }),
         ]
       : []),
-    ...(match ? [prisma.lead.deleteMany({ where: { id: given.id, name: NEW_LEAD_NAME, phoneCalls: { none: {} }, tasks: { none: {} }, callIntents: { none: {} }, deals: { none: {} } } })] : []),
+    // Only once nothing else is on it. A lead made from a typed name isn't
+    // called NEW_LEAD_NAME, so its id alone (the marker said this call made
+    // it) and the same checks keep anything else from going.
+    ...(match
+      ? [prisma.lead.deleteMany({ where: { id: given.id, ...(typedName ? {} : { name: NEW_LEAD_NAME }), phoneCalls: { none: {} }, tasks: { none: {} }, callIntents: { none: {} }, deals: { none: {} } } })]
+      : []),
     // After the deals moved and the placeholder lead went (a placeholder
     // that stays still points at it, so it stays too).
     ...(strayClientId

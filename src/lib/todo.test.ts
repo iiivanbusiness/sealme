@@ -9,6 +9,7 @@ const task = (id: string, o: Partial<TodoTask> = {}): TodoTask => ({
   status: "open",
   dueDate: new Date("2026-10-07T00:00:00Z"),
   dueTime: null,
+  timezone: "Europe/Belgrade",
   priority: "normal",
   note: null,
   completedAt: null,
@@ -46,6 +47,21 @@ describe("planDay", () => {
     expect(late.next?.id).toBe("old");
     const soon = planDay({ ...base, open: [task("soon", { dueTime: "15:00" }), task("whenever", { type: "follow_up" })] });
     expect(soon.next?.id).toBe("soon");
+  });
+
+  it("reads times set in another zone on the viewer's clock", () => {
+    // 09:30 in New York is 15:30 in Belgrade, after 15:00 here; 08:40 there
+    // is 14:40 here, already late.
+    const plan = planDay({
+      ...base,
+      open: [task("ny", { type: "sales_call", dueTime: "09:30", timezone: "America/New_York" }), task("here", { type: "sales_call", dueTime: "15:00" }), task("early", { dueTime: "08:40", timezone: "America/New_York" })],
+    });
+    expect(plan.next?.id).toBe("early");
+    expect(plan.next?.dueTime).toBe("14:40");
+    expect(plan.scheduled.map((t) => [t.id, t.dueTime])).toEqual([
+      ["here", "15:00"],
+      ["ny", "15:30"],
+    ]);
   });
 
   it("takes the queue in order, urgent first, when working through it", () => {

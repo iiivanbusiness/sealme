@@ -7,6 +7,7 @@ import { leadAccess } from "@/lib/lead-visibility";
 import { cookieTimeZone, dayInZone } from "@/lib/viewer-time";
 import { currentUserWithRole } from "@/lib/permissions";
 import { notifyTasksMoved } from "@/lib/task-notify";
+import { dueOnDays, taskInZone } from "@/lib/tasks";
 import { dispatchLeadsUpdated } from "@/lib/webhook-events";
 
 // "unassigned" stands for open tasks whose assignee's account was removed.
@@ -28,16 +29,22 @@ export async function moveTasks(input: MoveTasksInput): Promise<{ moved: number 
   const from = fromId ? await prisma.user.findFirst({ where: { id: fromId, workspaceId: workspace.id }, select: { id: true, name: true } }) : null;
   if (fromId && !from) throw new Error("Teammate not found");
 
-  const today = dayInZone(new Date(), await cookieTimeZone());
-  const tasks = await prisma.task.findMany({
+  // "Due" is overdue or due today on the manager's clock, the same count
+  // the Team page shows: timed tasks are read a little wider (dueOnDays)
+  // and each is kept only if its day there is today or before.
+  const tz = await cookieTimeZone();
+  const today = dayInZone(new Date(), tz);
+  const tomorrowDate = new Date(new Date(`${today}T00:00:00Z`).getTime() + 24 * 60 * 60 * 1000);
+  const found = await prisma.task.findMany({
     where: {
       workspaceId: workspace.id,
       assigneeId: fromId,
       status: "open",
-      ...(input.scope === "due" ? { dueDate: { lte: new Date(`${today}T00:00:00Z`) } } : {}),
+      ...(input.scope === "due" ? dueOnDays({ lt: tomorrowDate }) : {}),
     },
-    select: { id: true, leadId: true },
+    select: { id: true, leadId: true, dueDate: true, dueTime: true, timezone: true },
   });
+  const tasks = input.scope === "due" ? found.filter((t) => taskInZone(t, tz).day <= today) : found;
   if (tasks.length === 0) return { moved: 0 };
 
   const leadIds = [...new Set(tasks.map((t) => t.leadId).filter((id): id is string => Boolean(id)))];

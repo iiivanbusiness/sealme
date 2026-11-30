@@ -1,5 +1,7 @@
 import { prisma } from "@/lib/db";
 import { extractDealFromTranscript, buildDealFieldRows } from "@/lib/extract-deal";
+import { isValidTimeZone } from "@/lib/tasks";
+import { dayInZone } from "@/lib/viewer-time";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -19,7 +21,13 @@ export async function applyExtractionToDeal(
 ): Promise<{ hasMissing: boolean }> {
   const deal = await prisma.deal.findUnique({
     where: { id: dealId },
-    include: { contract: { select: { status: true } }, client: { select: { email: true } } },
+    include: {
+      contract: { select: { status: true } },
+      client: { select: { email: true } },
+      owner: { select: { timezone: true } },
+      phoneCall: { select: { startedAt: true } },
+      calls: { orderBy: { startedAt: "desc" }, take: 1, select: { startedAt: true } },
+    },
   });
   if (!deal) throw new Error("Deal not found");
   if (deal.status === "sent" || deal.status === "signed") return { hasMissing: false };
@@ -30,7 +38,16 @@ export async function applyExtractionToDeal(
   const contractStatus = deal.contract?.status;
   if (contractStatus && contractStatus !== "draft" && contractStatus !== "changes_requested") return { hasMissing: false };
 
-  const extracted = await extractDealFromTranscript(transcript, placeholderKeys, deal.lastExtractedTranscript);
+  // "We start Monday" counts from the day of the deal's latest call, on the
+  // deal owner's clock (UTC when their zone isn't known): today while a call
+  // is on, and still that day when the terms are read again days later.
+  const ownerZone = deal.owner?.timezone;
+  const callAt = [deal.phoneCall?.startedAt, deal.calls?.[0]?.startedAt].filter((d): d is Date => d instanceof Date).sort((x, y) => y.getTime() - x.getTime())[0] ?? new Date();
+  const callDay = dayInZone(callAt, ownerZone && isValidTimeZone(ownerZone) ? ownerZone : "UTC");
+  // Cached: a live call reads its growing transcript again every few
+  // minutes (and on each chunk with new words from the desktop capture),
+  // and each pass reads back the start the one before wrote.
+  const extracted = await extractDealFromTranscript(transcript, placeholderKeys, { previousTranscript: deal.lastExtractedTranscript, callDay, cache: true });
   const { fieldRows, service, fee } = buildDealFieldRows(extracted, placeholderKeys);
 
   // Compare-and-set, after the slow part: two passes over the same call can
@@ -117,8 +134,8 @@ export async function applyExtractionToDeal(
       status: contractStatus === "changes_requested" ? "changes_requested" : hasMissing ? "missing_info" : "ready",
       summary: extracted.summary ?? deal.summary,
       lastExtractedAt: new Date(),
-      // Baseline for next pass's cache split — becomes the "stable" block
-      // extractDealFromTranscript will look for verbatim next time.
+      // What this pass read: the next pass's compare-and-set checks against
+      // it (see claimed above), and repickTemplate counts its words.
       lastExtractedTranscript: transcript,
     },
   });

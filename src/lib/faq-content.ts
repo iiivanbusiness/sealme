@@ -1,69 +1,82 @@
 import { navGroupsFor } from "@/lib/nav-config";
 
 // Canned Q&A for the FAQ chat widget (see FaqChatWidget.tsx). No AI call,
-// no cost — this is a static lookup the user clicks through. Answers are
+// no cost: this is a static lookup the user clicks through. Answers are
 // grounded in what the app actually does; keep this file in sync with real
 // behavior instead of writing aspirational copy.
 
 export type FaqQuestion = {
   question: string;
   answer: string;
+  // Prices and buying: never in the Mac or iPhone app, since Apple doesn't
+  // allow pointing to purchases outside the App Store there.
+  webOnly?: boolean;
 };
 
 export type FaqCategory = {
   id: string;
   label: string;
+  // The label in the Mac and iPhone apps, when it differs.
+  appLabel?: string;
   questions: FaqQuestion[];
   // Only for workspaces with Leads turned on (prospecting).
   prospecting?: boolean;
 };
 
-export function faqCategoriesFor(prospecting: boolean): FaqCategory[] {
-  return FAQ_CATEGORIES.filter((c) => prospecting || !c.prospecting);
+// inApp: the Mac or iPhone app, where the webOnly questions are left out
+// (and a topic left with none).
+export function faqCategoriesFor(prospecting: boolean, { inApp = false }: { inApp?: boolean } = {}): FaqCategory[] {
+  const categories = FAQ_CATEGORIES.filter((c) => prospecting || !c.prospecting);
+  if (!inApp) return categories;
+  return categories
+    .map((c) => ({ ...c, label: c.appLabel ?? c.label, questions: c.questions.filter((q) => !q.webOnly) }))
+    .filter((c) => c.questions.length > 0);
 }
 
 // Flattened into plain text and used as the grounding facts for the
-// freeform AI support chat's system prompt (see support-chat/route.ts) —
+// freeform AI support chat's system prompt (see support-chat/route.ts):
 // one source of truth for what the product actually does, instead of
 // letting the model guess at features.
 // Where things actually are in the app, so the AI chat can answer
 // navigation questions ("where do I connect Salesforce", "where are my
 // deals") without needing any account data. This is app structure, not
 // account content, so it stays fine under the no-account-access rule.
-export function appNavigationText(): string {
+export function appNavigationText({ inApp = false }: { inApp?: boolean } = {}): string {
   const sidebar = navGroupsFor({ admin: false })
     .map((g) => `${g.label ? `${g.label}: ` : ""}${g.items.map((item) => `${item.label} (${item.href})`).join(", ")}`)
     .join("; ");
   return (
     `Left sidebar, top to bottom, in sections: ${sidebar}. Workspace is folded until you open it. On a phone, the bottom bar has the main screens and the menu button opens the rest.\n\n` +
-    "Dashboard: + Start a call at the top, then what's coming up, what needs you and what's waiting on an answer.\n\n" +
+    "Dashboard: the button to start or upload a call at the top right, four numbers for the last 30 days (calls, proposals sent, contracts signed, value signed), calls a day, this month's calendar and your next steps. See all on Next steps opens the whole list (/today): what needs you, your Reminders (the to-do list) and what's waiting on an answer.\n\n" +
     "Calendar (/calendar): your Google Calendar meetings and ones you add by hand, each with Start call, which opens with the person filled in. Nothing records a meeting on its own: you start the recording in the desktop app, or upload or paste the call afterwards.\n\n" +
     "Start a call (/deals/new): who the call is with, what SealMe makes (notes always; tick Proposal or Contract for those too), then upload the recording or paste the transcript. " +
     "Recording on this computer? Record it in the desktop app from the same page. Every call lands on the client's lead.\n\n" +
     "Leads: every person or company you talk to, with Active, Clients, Inactive and All tabs, search and filters. Import a list (paste, CSV or Excel), + Add lead and Trash are in the ... menu at the top. " +
-    "Open a lead to see each call with its notes, proposal and contract, or to call the lead. A new call goes on a lead from Start a call. A lead becomes a client when a contract is signed.\n\n" +
+    "Open a lead to see each call with its notes, proposal and contract, and how to reach them. A new call goes on a lead from Start a call. A lead becomes a client when a contract is signed.\n\n" +
     "Team (under Workspace, managers only, once the workspace has two or more people): each rep's tasks, calls and results, and moving tasks between reps.\n\n" +
     "Analytics (under Workspace, on the computer): calls, proposals sent and viewed, contracts sent and signed, the value signed and the days from the first call to the signature, for the last 30 days, 90 days or 12 months, as your own numbers, or the whole team's with each person's for anyone who can see every deal.\n\n" +
-    "Your phone number: on the Settings page, its own section, where you add and verify the number SealMe rings when you tap Call.\n\n" +
     "Templates: Templates in the sidebar, where you create, upload and edit the templates proposals and contracts are made from.\n\n" +
     "Everything below lives on the Settings page (Settings in the sidebar), as separate sections you scroll through:\n" +
     "- Workspace name and logo\n" +
-    "- Team: invite teammates, assign roles, set up teams and approval chains, assign approval backups\n" +
-    "- Access & provisioning: restrict sign-ups to an email domain, SCIM provisioning, single sign-on (OIDC)\n" +
-    "- Integrations, each its own row with a Connect button: Slack, HubSpot, DocuSign, Salesforce\n" +
+    (inApp
+      ? "- Plan (for people who manage the workspace): this month's call minutes\n"
+      : "- Plan (for people who manage the workspace): the plan, this month's call minutes, and asking for Starter, Pro or extra minutes\n") +
+    "- Team: see who's in the workspace, invite teammates, pick each one's role and team\n" +
+    "- Integrations, each its own section with a Connect button: HubSpot, GoHighLevel, DocuSign, Salesforce\n" +
     "- Bulk import: bring clients and deals in from a CSV\n" +
     "- API & webhooks: generate API keys, set up webhook endpoints\n" +
-    "- Two-factor authentication\n" +
-    "- Sending domain: verify your own domain so contracts go out as you\n" +
     "- Notification toggles: email me when signed, auto-remind clients, signing/reminder timing\n" +
-    "- Delete account\n\n" +
-    "To connect or check a CRM/integration (Salesforce, HubSpot, Slack, DocuSign): go to Settings and find that " +
-    "integration's row, it shows Connect if not linked yet, or who it's connected as if it already is."
+    "- Your name, two-factor authentication and Delete account\n" +
+    "- Advanced: one closed section at the bottom of Settings that opens with one tap. Inside: Roles & permissions, Teams, " +
+    "Review chains (who approves contracts), Approval backups, Access & provisioning (sign-in domain: restrict sign-ups to an email domain, and SCIM), " +
+    "Single sign-on (OIDC), Slack, and Sending domain (verify your own domain so contracts go out as you). A link straight to one of these opens Advanced on its own.\n\n" +
+    "To connect or check HubSpot, Salesforce, GoHighLevel or DocuSign: go to Settings and find its section in the main part, it shows Connect " +
+    "if not linked yet, or who it's connected as if it already is. Slack is the same, under Settings > Advanced."
   );
 }
 
-export function faqKnowledgeText(prospecting = false): string {
-  return faqCategoriesFor(prospecting).map(
+export function faqKnowledgeText(prospecting = false, { inApp = false }: { inApp?: boolean } = {}): string {
+  return faqCategoriesFor(prospecting, { inApp }).map(
     (category) =>
       `## ${category.label}\n` +
       category.questions.map((q) => `Q: ${q.question}\nA: ${q.answer}`).join("\n\n")
@@ -79,7 +92,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       {
         question: "Where do I see what I have to do today?",
         answer:
-          "On the Dashboard. Coming up has today's meetings, each with Start call. Needs you has what's waiting on you: proposals with no answer for 5 days, contracts to finish and send, calls that need a name, approvals, and your Reminders (the to-do list, with your next call, the rest of your day and what's late). Waiting on an answer lists every proposal and contract out with a client, with how many days it's been.",
+          "On the Dashboard. Next steps has the few things to do first, and the calendar next to it has your meetings, each with Start call. See all on Next steps opens the whole list: Needs you has what's waiting on you (proposals with no answer for 5 days, contracts to finish and send, calls that need a name, approvals) and your Reminders (the to-do list, with your next call, the rest of your day and what's late). Waiting on an answer lists every proposal and contract out with a client, with how many days it's been.",
       },
       {
         question: "How do I get leads into SealMe?",
@@ -89,16 +102,16 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       {
         question: "How do I give leads to my reps?",
         answer:
-          "On Leads, select the leads and click Assign, then pick who, the day, an optional time, priority and a note. Or use Hand out leads in Reminders on the Dashboard to give a rep the next free leads as cold calls for today or tomorrow in one step. The Owner and roles with Manage team & roles can hand out work.",
+          "On Leads, select the leads and click Assign, then pick who, the day, an optional time, priority and a note. Or use Hand out leads in Reminders on Next steps (See all on the Dashboard) to give a rep the next free leads as cold calls for today or tomorrow in one step. The Owner and roles with Manage team & roles can hand out work.",
       },
       {
         question: "Can I get my tasks by email?",
-        answer: "Yes. SealMe can email you the day's list every morning. Tick Email me this list every morning at the bottom of Reminders on the Dashboard.",
+        answer: "Yes. SealMe can email you the day's list every morning. Tick Email me this list every morning at the bottom of Reminders on Next steps (See all on the Dashboard).",
       },
       {
         question: "How do I see how my team is doing?",
         answer:
-          "Managers can switch Reminders on the Dashboard to Team: one line per rep with their to-dos done today and who's behind. The Team page, under Workspace in the sidebar, has more detail and lets you move tasks from one rep to another.",
+          "Managers can switch Reminders on Next steps (See all on the Dashboard) to Team: one line per rep with their to-dos done today and who's behind. The Team page, under Workspace in the sidebar, has more detail and lets you move tasks from one rep to another.",
       },
       {
         question: "When does a lead become a client?",
@@ -108,43 +121,34 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
     ],
   },
   {
-    id: "phone-calls",
-    label: "Phone calls",
+    id: "calls-with-leads",
+    label: "Calls with leads",
     prospecting: true,
     questions: [
       {
-        question: "How do I call a lead through SealMe?",
+        question: "How do I get a call into SealMe?",
         answer:
-          "First add and verify your phone number once, in Settings under Your phone number; SealMe texts you a code. Then tap Call on a lead or on Next up. SealMe rings your phone, and when you pick up it calls the lead from your number and connects you. It works the same when you tap Call on your computer.",
+          "Record it with the SealMe desktop app while the call runs on your computer (Zoom, Meet, Teams or any other app), or record a meeting in the room with the SealMe iPhone app. You can also upload a recording or paste a transcript on Start a call afterwards. Every call lands on the client's lead.",
       },
       {
-        question: "What happens after I hang up?",
+        question: "Can SealMe call a lead for me?",
         answer:
-          "SealMe transcribes the call and works out whether it was a cold call or a sales call. A cold call updates the lead with a summary, interest, objections and the next step. A sales call creates the client, the deal and a draft contract for you to review; nothing goes to the client on its own. If HubSpot or Salesforce is connected, the lead's status and a call summary are added there too.",
+          "No, SealMe doesn't place phone calls. Call the way you already do: when the call is on your computer the desktop app records it, and you can always upload the recording or paste the transcript after. Calls your team logs from its own dialer can come in through the API (API & webhooks in Settings).",
       },
       {
-        question: "Can I call before my number is verified?",
+        question: "What happens after the call?",
         answer:
-          "Yes. Tap Call, then Call SealMe. When SealMe picks up, tap Add call, dial the lead, then Merge. Verifying your number skips those steps.",
-      },
-      {
-        question: "Is every call recorded?",
-        answer:
-          "No. SealMe follows the recording law of the client's US state, which it reads from the area code. Where one person's consent is enough, the call is recorded. In states that need everyone's consent (CA, CT, DE, FL, IL, MD, MA, MT, NV, NH, PA, WA), or when the state can't be told, the call isn't recorded and you call the client directly. Calls outside the US, to toll-free numbers or to leads with no number aren't recorded either.",
+          "SealMe transcribes the call and writes notes on the lead: a summary, interest, objections and the next step. That's all it makes by itself. When you need a proposal or a contract, click Create proposal or Create contract under the call on the lead's page, and SealMe drafts it from the call for you to review; nothing goes to the client on its own. If HubSpot or Salesforce is connected, the lead's status and a call summary are added there too.",
       },
       {
         question: "Why wasn't my call written up?",
         answer:
-          "Calls shorter than 30 seconds, voicemails, calls nobody picked up and calls SealMe wasn't allowed to record are skipped. The reason shows next to the call on the Calls page, under History.",
+          "Calls shorter than 30 seconds, calls where nothing was said and voicemails (only one voice on the recording) are skipped. The reason shows next to the call on the Calls page, under History.",
       },
       {
         question: "What is the Calls page for?",
         answer:
-          "It lists calls that need a look, for example one SealMe couldn't match to a lead. Pick the lead and click Process, or Discard to delete it. Calls nobody processes are deleted after 24 hours.",
-      },
-      {
-        question: "How long are call recordings kept?",
-        answer: "Only until the call is written up or discarded; then the recording is deleted from our phone provider. Calls nobody processes are deleted after 24 hours.",
+          "It lists calls that need a look, for example one SealMe couldn't match to a lead. Open it from Check calls in Next steps on the Dashboard. Pick the lead and click Process, or Discard to delete it. Calls nobody processes are deleted after 24 hours.",
       },
     ],
   },
@@ -155,11 +159,11 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       {
         question: "How does SealMe record a call?",
         answer:
-          "Locally, from your computer. It captures your microphone and system audio, so it works with any call platform, Zoom, Meet, Teams, Discord, since nothing joins the call as a visible participant.",
+          "Locally, with the SealMe desktop app on your computer. It captures your microphone and system audio, so it works with any call platform, Zoom, Meet, Teams, Discord, since nothing joins the call as a visible participant. For a meeting in the room, the SealMe iPhone app records it. You can also upload a recording or paste a transcript afterwards. SealMe doesn't place phone calls itself.",
       },
       {
         question: "Does the other person need to install anything?",
-        answer: "No. Only you, as the person running the call, need the SealMe desktop app.",
+        answer: "No. Only you, as the person running the call, need the SealMe desktop app, or the iPhone app for a meeting in the room.",
       },
       {
         question: "What happens if my internet drops mid-call?",
@@ -199,11 +203,11 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       {
         question: "Who needs to approve a contract before it goes to the client?",
         answer:
-          "Whoever you put in the approval chain for that team or deal size. A contract can require one person's approval or several, in order.",
+          "Whoever you put in the approval chain for that team or deal size, set up under Review chains in Settings > Advanced. A contract can require one person's approval or several, in order.",
       },
       {
         question: "What if the approver is out of office?",
-        answer: "You can assign them a backup teammate who takes over their approvals while they're away.",
+        answer: "You can assign them a backup teammate who takes over their approvals while they're away, under Approval backups in Settings > Advanced.",
       },
     ],
   },
@@ -249,7 +253,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
     questions: [
       {
         question: "How do I know when a contract is signed?",
-        answer: "By email, if you've turned that on in Settings, and by Slack if you've connected a Slack channel.",
+        answer: "By email, if you've turned that on in Settings, and by Slack if you've connected a Slack channel in Settings > Advanced.",
       },
       {
         question: "What is auto-remind?",
@@ -259,17 +263,29 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       {
         question: "Does SealMe remind a client about a proposal?",
         answer:
-          "Only when you click. A proposal with no answer for 5 days (no call with them and nothing newer sent) shows under Needs you on the Dashboard with Send reminder. One click emails the client a short note with the link to the proposal, from the same address the proposal came from. It works once every 5 days at most, and nothing goes out on its own. If the client has no email on file, you get Copy link instead to send it yourself.",
+          "Only when you click. A proposal with no answer for 5 days (no call with them and nothing newer sent) shows in Next steps on the Dashboard with Remind. One click emails the client a short note with the link to the proposal, from the same address the proposal came from. It works once every 5 days at most, and nothing goes out on its own. If the client has no email on file, you get Copy link instead to send it yourself.",
       },
     ],
   },
   {
     id: "billing",
     label: "Pricing",
+    appLabel: "Usage",
     questions: [
       {
         question: "Does SealMe cost anything?",
-        answer: "No. SealMe is currently free to use, with no limit on calls or deals, and there's nothing to buy in the app.",
+        webOnly: true,
+        answer:
+          "SealMe has monthly plans priced by call minutes: Starter is 300 minutes a month for $27.99, and Pro is 1,000 minutes a month for $89.99. " +
+          "Workspaces without a paid plan are on Free, with 300 minutes a month. " +
+          "Need more? Extra minutes are $0.09 each, any time, and are added to the current month. Minutes are the length of your calls; notes, proposals and contracts are all included. " +
+          "Whoever manages your workspace sees the plan and this month's minutes under Settings > Plan. Going over never blocks a call: you just get a heads-up.",
+      },
+      {
+        question: "What counts as a minute?",
+        answer:
+          "The length of each call, rounded up to the next whole minute, so a 4 minute 10 second call counts as 5 minutes. " +
+          "A pasted transcript counts by how long it is, about a minute for every 1,000 characters. Minutes start over on the 1st of each month.",
       },
       {
         question: "Is there a limit on this chat?",
@@ -307,7 +323,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       },
       {
         question: "Can I restrict who signs up?",
-        answer: "Yes, you can restrict invites and sign-ups to a specific email domain in Settings.",
+        answer: "Yes, you can restrict invites and sign-ups to a specific email domain in Settings > Advanced, under Access & provisioning.",
       },
     ],
   },

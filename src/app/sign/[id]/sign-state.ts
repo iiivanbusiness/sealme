@@ -1,9 +1,15 @@
 import { contractExpired } from "@/lib/contract-status";
 
-export type SignPageState = "open" | "signed" | "closed" | "docusign" | "expired" | "updating";
+export type SignPageState = "open" | "signed" | "closed" | "docusign" | "expired" | "updating" | "withdrawn";
 
 // kind is the deal's: a proposal is only read, never signed or commented on.
-type SignableContract = { status: string; deliveryMethod: string; expiresAt: Date | null; kind?: string | null };
+// trashed: the deal is in the trash.
+type SignableContract = { status: string; deliveryMethod: string; expiresAt: Date | null; kind?: string | null; trashed?: boolean };
+
+// A contract read with its deal, as the states below need it.
+export function signable<C extends { deal: { kind: string; trashedAt: Date | null } }>(contract: C): C & { kind: string; trashed: boolean } {
+  return { ...contract, kind: contract.deal.kind, trashed: contract.deal.trashedAt != null };
+}
 
 // What the client's sign page can offer right now. Only a contract that's
 // out for signature through SealMe's own page, and not past its expiry,
@@ -11,9 +17,14 @@ type SignableContract = { status: string; deliveryMethod: string; expiresAt: Dat
 // the client or a counter-signer asked for) is being worked on and comes
 // back as a new send. One the rep marked not signed is closed, on either
 // delivery: no new version is on its way, so the client is told to get in
-// touch instead.
+// touch instead. One in the trash is withdrawn: the rep took it back, so
+// nothing on it is signed or commented on until it's restored. Only a
+// contract everyone signed still reads as signed there, since that's what
+// it is.
 export function signPageState(contract: SignableContract, now = new Date()): SignPageState {
-  if (contract.status === "signed" || contract.status === "partially_signed") return "signed";
+  if (contract.status === "signed") return "signed";
+  if (contract.trashed) return "withdrawn";
+  if (contract.status === "partially_signed") return "signed";
   if (contract.status === "not_signed") return "closed";
   if (contract.deliveryMethod === "docusign") return "docusign";
   if (contractExpired(contract, now)) return "expired";
@@ -26,6 +37,7 @@ export function signPageState(contract: SignableContract, now = new Date()): Sig
 // everything else.
 export function countersignPageState(contract: SignableContract, now = new Date()): SignPageState {
   if (contract.status === "signed") return "signed";
+  if (contract.trashed) return "withdrawn";
   if (contract.status === "not_signed") return "closed";
   if (contract.deliveryMethod === "docusign") return "docusign";
   if (contract.status === "partially_signed") return "open";
@@ -55,6 +67,8 @@ export function signPageMessage(state: SignPageState, workspaceName: string): st
       return `This sign link has expired. Ask ${workspaceName} to resend it.`;
     case "updating":
       return `This agreement is being updated. ${workspaceName} will send you the new version to sign.`;
+    case "withdrawn":
+      return `This agreement was withdrawn. Ask ${workspaceName} for a new link.`;
     default:
       return null;
   }

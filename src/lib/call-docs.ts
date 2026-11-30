@@ -83,7 +83,9 @@ export function docReadiness(deal: { status: string; hasDocument: boolean; missi
 }
 
 // The modes "Process anyway" on the Calls page takes (see its History tab).
-const PROCESS_ANYWAY_MODES = new Set(["cold", "sales", "notes"]);
+// "auto" is a call that came in without one (a phone call, the API without
+// a kind): it's written up exactly like notes.
+export const PROCESS_ANYWAY_MODES = new Set(["cold", "sales", "notes", "auto"]);
 
 export type SetAsideRow = { label: string; chip: string; reason: string | null; fix: { href: string; label: string } | null };
 

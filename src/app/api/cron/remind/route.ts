@@ -69,9 +69,10 @@ export async function GET(req: Request) {
   try {
     // DocuSign envelopes expire on DocuSign's own schedule; expiring one
     // here would offer "Send again" while the envelope is still signable.
-    // A proposal never expires.
+    // A proposal never expires, and neither does a contract in the trash:
+    // the rep gave up on it, so it's no news for the team or the webhooks.
     const expiredResult = await prisma.contract.findMany({
-      where: { status: "sent", deliveryMethod: "sealme", expiresAt: { lte: new Date() }, deal: { kind: { not: "proposal" } } },
+      where: { status: "sent", deliveryMethod: "sealme", expiresAt: { lte: new Date() }, deal: { trashedAt: null, kind: { not: "proposal" } } },
       include: { deal: { select: { id: true, workspaceId: true, leadId: true } } },
     });
     for (const contract of expiredResult) {

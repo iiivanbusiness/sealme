@@ -6,6 +6,7 @@ import { leadAccess } from "@/lib/lead-visibility";
 import { cookieTimeZone } from "@/lib/viewer-time";
 import { CALL_OUTCOME_CHIP, CALL_OUTCOME_LABEL } from "@/lib/call-outcomes";
 import { SKIP_LABEL, callCostUsd, failStuckCalls } from "@/lib/call-inbox";
+import { PROCESS_ANYWAY_MODES } from "@/lib/call-docs";
 import { formatCallDuration } from "@/lib/recording-upload";
 import CallRecordingUploader from "@/components/CallRecordingUploader";
 import PendingCallCard from "@/components/PendingCallCard";
@@ -14,8 +15,8 @@ import ProcessAnywayButton from "@/components/ProcessAnywayButton";
 import { addUploadedCall, discardCall, processCall } from "./actions";
 
 // Processing runs in after() on the action's request.
-// A sales call reads the terms, drafts the contract and runs two more
-// model passes, so it gets the longest window.
+// A call that asked for a contract reads the terms, drafts it and runs two
+// more model passes, so it gets the longest window.
 export const maxDuration = 300;
 
 const HISTORY_SHOWN = 100;
@@ -44,7 +45,7 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
     tab === "pending"
       ? prisma.phoneCall.findMany({
           where: { ...callWhere, status: { in: ["pending", "processing", "failed"] } },
-          select: { id: true, status: true, source: true, transcript: true, telnyxRecordingId: true, durationSec: true, startedAt: true, leadId: true, mode: true, templateId: true, user: { select: { name: true } } },
+          select: { id: true, status: true, source: true, transcript: true, telnyxRecordingId: true, durationSec: true, startedAt: true, leadId: true, mode: true, wantsProposal: true, wantsContract: true, user: { select: { name: true } } },
           orderBy: { startedAt: "desc" },
           take: 100,
         })
@@ -57,7 +58,6 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
             status: true,
             source: true,
             mode: true,
-            templateId: true,
             transcript: true,
             outcome: true,
             summary: true,
@@ -137,7 +137,8 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
                   transcript: c.transcript ?? "",
                   awaitingTranscript: !c.transcript && Boolean(c.telnyxRecordingId),
                   leadId: c.leadId,
-                  mode: c.mode,
+                  wantsProposal: c.wantsProposal,
+                  wantsContract: c.wantsContract || c.mode === "sales",
                 }}
                 leads={leads.map((l) => ({ id: l.id, name: l.name, detail: l.company ?? l.phone ?? "" }))}
                 processAction={processCall.bind(null, c.id)}
@@ -198,9 +199,10 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
                       Logged in {[c.hubspotCallId ? "HubSpot" : null, c.salesforceTaskId ? "Salesforce" : null].filter(Boolean).join(" and ")}
                     </div>
                   )}
-                  {c.status === "skipped" && c.lead && c.transcript && (c.mode === "cold" || c.mode === "sales" || c.mode === "notes") && (
+                  {c.status === "skipped" && c.lead && c.transcript && PROCESS_ANYWAY_MODES.has(c.mode) && (
                     <div>
-                      <ProcessAnywayButton action={processCall.bind(null, c.id, { leadId: c.lead.id, mode: c.mode, templateId: c.templateId, force: true })} />
+                      {/* No pick here: the call makes what it asked for. */}
+                      <ProcessAnywayButton action={processCall.bind(null, c.id, { leadId: c.lead.id, force: true })} />
                     </div>
                   )}
                 </div>

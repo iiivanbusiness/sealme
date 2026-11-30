@@ -230,6 +230,7 @@ export default async function DealDetailPage({ params }: { params: Promise<{ id:
       plainText={plainText}
       signature={signature}
       hasContract={Boolean(deal.contract)}
+      dealCreatedAt={deal.createdAt.toISOString()}
       initialStatus={deal.status}
       initialSummary={deal.summary}
       initialFields={deal.fields.map((f) => ({

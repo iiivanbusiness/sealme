@@ -82,7 +82,7 @@ export async function assignLeadTasks(input: TaskInput & { leadIds: string[]; ma
   if (assigneeId !== access.userId) {
     const actor = await currentUserWithRole();
     const lead = ids.length === 1 ? await prisma.lead.findUnique({ where: { id: ids[0] }, select: { id: true, name: true } }) : null;
-    await notifyTasksAssigned({ workspaceId: workspace.id, assigneeId, actorName: actor.name, count: ids.length, type: task.type, dueDate: task.dueDate, dueTime: task.dueTime, lead: lead ?? undefined });
+    await notifyTasksAssigned({ workspaceId: workspace.id, assigneeId, actorName: actor.name, count: ids.length, type: task.type, dueDate: task.dueDate, dueTime: task.dueTime, timezone: task.timezone, lead: lead ?? undefined });
   }
 
   revalidatePath("/leads");
@@ -105,7 +105,7 @@ async function createLeadTask(leadId: string, input: TaskInput): Promise<void> {
   if (task.type === "sales_call") await dispatchMeetingsBooked(workspace.id, [bookedByHand(leadId, created.id, assigneeId, task)]);
   if (assigneeId !== access.userId) {
     const actor = await currentUserWithRole();
-    await notifyTasksAssigned({ workspaceId: workspace.id, assigneeId, actorName: actor.name, count: 1, type: task.type, dueDate: task.dueDate, dueTime: task.dueTime, lead });
+    await notifyTasksAssigned({ workspaceId: workspace.id, assigneeId, actorName: actor.name, count: 1, type: task.type, dueDate: task.dueDate, dueTime: task.dueTime, timezone: task.timezone, lead });
   }
   revalidatePath(`/leads/${leadId}`);
 }
@@ -126,10 +126,11 @@ export async function createTodo(input: TaskInput & { leadId: string | null }): 
     await prisma.task.create({ data: { workspaceId: workspace.id, assigneeId, createdById: access.userId, ...task } });
     if (assigneeId !== access.userId) {
       const actor = await currentUserWithRole();
-      await notifyTasksAssigned({ workspaceId: workspace.id, assigneeId, actorName: actor.name, count: 1, type: task.type, dueDate: task.dueDate, dueTime: task.dueTime });
+      await notifyTasksAssigned({ workspaceId: workspace.id, assigneeId, actorName: actor.name, count: 1, type: task.type, dueDate: task.dueDate, dueTime: task.dueTime, timezone: task.timezone });
     }
   }
   revalidatePath("/dashboard");
+  revalidatePath("/today");
 }
 
 // The lead picker in "+ Add to-do": leads this person can see, by name or
@@ -164,6 +165,7 @@ export async function setTaskStatus(taskId: string, status: "open" | "done" | "s
   if (status !== "open" && task.status === "open") await dispatchTasksCompleted(workspace.id, [task.id], { userId: access.userId });
   if (task.leadId) revalidatePath(`/leads/${task.leadId}`);
   revalidatePath("/dashboard");
+  revalidatePath("/today");
 }
 
 // "Hand out work" on the Dashboard: the next leads nobody is working on
@@ -188,5 +190,6 @@ export async function quickAssignLeads(input: { assigneeId: string; count: numbe
 
   const result = await assignLeadTasks({ assigneeId: input.assigneeId, type: "cold_call", dueDate, dueTime: "", timezone: tz, priority: "normal", note: "", leadIds: free.map((l) => l.id), makeOwner: true });
   revalidatePath("/dashboard");
+  revalidatePath("/today");
   return result;
 }
