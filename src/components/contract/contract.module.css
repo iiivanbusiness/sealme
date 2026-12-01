@@ -46,7 +46,11 @@
   justify-content: center;
 }
 /* Room on the right for the "Just heard" note on a wide column. */
-@container (min-width: 920px) {
+/* Container widths are in rem (16px at the default font size), not px: under the desktop app's
+   page zoom, WebKit measures a container zoomed but leaves px limits as
+   they are, so a px query fires while the container is still wide
+   enough. rem limits zoom along with it. */
+@container (min-width: 57.5rem) {
   .stage[data-side] { padding-right: 280px; }
 }
 
@@ -432,10 +436,10 @@
 }
 
 /* The paper follows its own width, not the window's. */
-@container (max-width: 699px) {
+@container (max-width: 43.6875rem) {
   .paper { padding: 44px 44px 50px; }
 }
-@container (max-width: 559px) {
+@container (max-width: 34.9375rem) {
   .paper { padding: 30px 22px 34px; font-size: 15px; }
   .pTitle { font-size: 24px; }
   .clause { grid-template-columns: calc(var(--num-w, 26px) - 6px) minmax(0, 1fr); }
@@ -443,7 +447,7 @@
   .sign { grid-template-columns: 1fr; gap: 26px; }
   .empty { white-space: normal; }
 }
-@container (max-width: 379px) {
+@container (max-width: 23.6875rem) {
   .paper { padding: 26px 18px 30px; }
   .clause::before { left: -11px; }
 }
@@ -971,7 +975,7 @@
 /* By the screen's own width (the app's sidebar takes 232px of the window),
    wide enough that the desktop pill, End call or the desktop app hint
    included, never wraps onto a second line. */
-@container dealscreen (max-width: 640px) {
+@container dealscreen (max-width: 40rem) {
   .pill {
     display: flex;
     width: 100%;
@@ -999,7 +1003,7 @@
 }
 /* Centered over the paper, not the column, when the paper leaves room on
    its right for the "Just heard" note (ContractPaper sideNotes). */
-@container actionbar (min-width: 920px) {
+@container actionbar (min-width: 57.5rem) {
   .barSlot[data-notes] .barIn { margin-right: 280px; }
 }
 /* The rounded box only clips; the blur lives on its own layer, because
@@ -1104,14 +1108,14 @@
 /* A narrow bar (a phone): the main button drops its icon and badge so its
    whole label fits next to Preview ("Send for signature", "Waiting for
    approval"). */
-@container actionbar (max-width: 479px) {
+@container actionbar (max-width: 29.9375rem) {
   .bbtn[data-variant] .bbtnIcon,
   .badge { display: none; }
   .bbtn[data-badge] { padding-right: 16px; }
 }
 /* The smallest phones (320px): a little less padding, so the longest label
    still fits whole. */
-@container actionbar (max-width: 340px) {
+@container actionbar (max-width: 21.25rem) {
   .bbtn,
   .bbtn[data-badge] { padding-left: 12px; padding-right: 12px; }
 }
@@ -1388,7 +1392,7 @@
   margin: 0 auto;
 }
 @media (min-width: 768px) {
-  @container dealscreen (min-width: 720px) {
+  @container dealscreen (min-width: 45rem) {
     .layout {
       grid-template-columns: minmax(0, 1fr) 280px;
       gap: 18px;
@@ -1398,13 +1402,13 @@
       margin: 0;
     }
   }
-  @container dealscreen (min-width: 960px) {
+  @container dealscreen (min-width: 60rem) {
     .layout {
       grid-template-columns: minmax(0, 1fr) 330px;
       gap: 22px;
     }
   }
-  @container dealscreen (min-width: 1200px) {
+  @container dealscreen (min-width: 75rem) {
     .layout { grid-template-columns: minmax(0, 1fr) 360px; }
   }
 }

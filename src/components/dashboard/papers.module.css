@@ -157,7 +157,11 @@
 @keyframes nudge { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(3px); } }
 
 /* Narrower: a row that scrolls sideways, a paper at a time. */
-@container (max-width: 1100px) {
+/* Container widths are in rem (16px at the default font size), not px: under the desktop app's
+   page zoom, WebKit measures a container zoomed but leaves px limits as
+   they are, so a px query fires while the container is still wide
+   enough. rem limits zoom along with it. */
+@container (max-width: 68.75rem) {
   .papers {
     grid-template-columns: none;
     grid-auto-flow: column;
@@ -172,7 +176,7 @@
   }
   .item { scroll-snap-align: start; }
 }
-@container (max-width: 600px) {
+@container (max-width: 37.5rem) {
   .papers { grid-auto-columns: 172px; gap: 16px; }
 }
 

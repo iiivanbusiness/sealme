@@ -82,7 +82,11 @@ a.evWho:hover { color: var(--ink); text-decoration: underline; text-underline-of
 .more:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 /* A narrow card keeps the buttons as small as they can be. */
-@container (max-width: 360px) {
+/* Container widths are in rem (16px at the default font size), not px: under the desktop app's
+   page zoom, WebKit measures a container zoomed but leaves px limits as
+   they are, so a px query fires while the container is still wide
+   enough. rem limits zoom along with it. */
+@container (max-width: 22.5rem) {
   .callWord { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .day { height: 36px; border-radius: 10px; }
 }

@@ -76,6 +76,47 @@ static UPLOADS: tauri::async_runtime::Mutex<Option<Upload>> = tauri::async_runti
 // Keeps cache file names unique when one chunk is saved as several pieces.
 static SAVED_CHUNKS: AtomicU64 = AtomicU64::new(0);
 
+// The main window's width (in points) that the web app's full layout needs:
+// the rail, the menu and a page wide enough for the Dashboard's four
+// metrics and five papers in a row. A narrower window zooms the page out to
+// look like this width, the way the full-screen window does, since the app
+// has no browser zoom of its own. This is page zoom (like Cmd minus in a
+// browser), so the site sees a 1500pt-wide window and lays itself out for
+// it; nothing on the web side has to know.
+const FULL_LAYOUT_WIDTH: f64 = 1500.0;
+// Never smaller than this, so text stays readable in the smallest window.
+const MIN_PAGE_ZOOM: f64 = 0.78;
+
+// The zoom last given to the main window, in hundredths (0 = none yet), so
+// a live resize only touches the page when the rounded zoom changes.
+static MAIN_PAGE_ZOOM: AtomicU64 = AtomicU64::new(0);
+
+/// The page zoom for a main window this many points wide, in hundredths.
+fn page_zoom_for(width: f64) -> u64 {
+    ((width / FULL_LAYOUT_WIDTH).clamp(MIN_PAGE_ZOOM, 1.0) * 100.0).round() as u64
+}
+
+/// Zooms the main window's page to fit its current width. WKWebView's page
+/// zoom needs macOS 11, below what the audio bridge needs already.
+#[cfg(desktop)]
+fn fit_main_page_zoom(app: &tauri::AppHandle) {
+    let Some(main) = app.get_webview_window("main") else { return };
+    let (Ok(size), Ok(scale)) = (main.inner_size(), main.scale_factor()) else { return };
+    // Minimized: nothing to fit until it's back.
+    if size.width == 0 || scale <= 0.0 {
+        return;
+    }
+    let zoom = page_zoom_for(size.width as f64 / scale);
+    if MAIN_PAGE_ZOOM.swap(zoom, Ordering::Relaxed) == zoom {
+        return;
+    }
+    if let Err(e) = main.set_zoom(zoom as f64 / 100.0) {
+        eprintln!("[zoom] set_zoom failed: {e}");
+        // Try again on the next resize.
+        MAIN_PAGE_ZOOM.store(0, Ordering::Relaxed);
+    }
+}
+
 // Starting waits on the macOS Microphone (and Screen Recording) prompt for as
 // long as it's open, so it runs on a background thread: on the main thread,
 // where a plain command runs, the whole app hung until it was answered.
@@ -642,9 +683,19 @@ pub fn run() {
     builder
         .setup(|app| {
             restore_saved_queue(app.handle());
+            #[cfg(desktop)]
+            fit_main_page_zoom(app.handle());
             #[cfg(all(desktop, not(feature = "mas")))]
             tauri::async_runtime::spawn(check_for_update(app.handle().clone()));
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            #[cfg(desktop)]
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. }) {
+                fit_main_page_zoom(window.app_handle());
+            }
+            #[cfg(not(desktop))]
+            let _ = (window, event);
         })
         .invoke_handler(tauri::generate_handler![
             start_local_capture,
@@ -657,4 +708,20 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::page_zoom_for;
+
+    #[test]
+    fn page_zoom_fits_the_window_to_the_full_layout() {
+        // Full screen and anything wider than the full layout: as is.
+        assert_eq!(page_zoom_for(1920.0), 100);
+        assert_eq!(page_zoom_for(1500.0), 100);
+        // The default 1320pt window looks like a 1500pt one.
+        assert_eq!(page_zoom_for(1320.0), 88);
+        // The smallest window (900pt) stops at the floor.
+        assert_eq!(page_zoom_for(900.0), 78);
+    }
 }

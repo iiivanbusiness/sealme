@@ -110,7 +110,11 @@
 .avs .av { margin-left: -7px; box-shadow: 0 0 0 2px var(--surface-1); }
 .avMore { background: var(--surface-2); color: var(--ink-2); }
 
-@container (max-width: 600px) {
+/* Container widths are in rem (16px at the default font size), not px: under the desktop app's
+   page zoom, WebKit measures a container zoomed but leaves px limits as
+   they are, so a px query fires while the container is still wide
+   enough. rem limits zoom along with it. */
+@container (max-width: 37.5rem) {
   .card { padding: 16px; border-radius: 20px; }
   .cardHead { flex-wrap: wrap; }
 }

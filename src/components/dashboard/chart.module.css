@@ -84,12 +84,16 @@
 @keyframes reveal { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
 @keyframes ping { 0% { box-shadow: 0 0 0 0 rgba(106, 76, 245, .45); } 80%, 100% { box-shadow: 0 0 0 11px rgba(106, 76, 245, 0); } }
 
-@container (max-width: 600px) {
+/* Container widths are in rem (16px at the default font size), not px: under the desktop app's
+   page zoom, WebKit measures a container zoomed but leaves px limits as
+   they are, so a px query fires while the container is still wide
+   enough. rem limits zoom along with it. */
+@container (max-width: 37.5rem) {
   .chart { grid-template-rows: minmax(180px, 1fr) auto; }
   .rate { flex: 1 1 auto; }
 }
 /* A narrow chart keeps three dates under it. */
-@container (max-width: 420px) {
+@container (max-width: 26.25rem) {
   .x span[data-k="1"], .x span[data-k="3"] { display: none; }
 }
 

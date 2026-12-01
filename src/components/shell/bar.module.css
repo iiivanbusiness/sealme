@@ -572,7 +572,11 @@ a.meter:hover {
 
 /* Narrower bars give up the waveform first, then the section name (the
    container is the top bar itself, shell.module.css). */
-@container (max-width: 920px) {
+/* Container widths are in rem (16px at the default font size), not px: under the desktop app's
+   page zoom, WebKit measures a container zoomed but leaves px limits as
+   they are, so a px query fires while the container is still wide
+   enough. rem limits zoom along with it. */
+@container (max-width: 57.5rem) {
   .wave {
     display: none;
   }
@@ -580,12 +584,12 @@ a.meter:hover {
     padding-right: 12px;
   }
 }
-@container (max-width: 780px) {
+@container (max-width: 48.75rem) {
   .crumbRoot {
     display: none;
   }
 }
-@container (max-width: 600px) {
+@container (max-width: 37.5rem) {
   .meterText {
     display: none;
   }
