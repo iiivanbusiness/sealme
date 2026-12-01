@@ -95,7 +95,10 @@ export default async function AppShell({ children }: { children: React.ReactNode
 
             <div className={s.banners}>
               {phone && <RecordingBanner />}
-              <EmailVerifyBanner />
+              {/* Its own lookup, so it streams in rather than holding up the frame. */}
+              <Suspense fallback={null}>
+                <EmailVerifyBanner />
+              </Suspense>
             </div>
 
             <main className={s.main}>

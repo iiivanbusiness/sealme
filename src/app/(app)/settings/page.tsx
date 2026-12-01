@@ -147,8 +147,20 @@ async function PersonalSettings({
   );
 }
 
+// Settles with the outside service's answer, or fails after `seconds` so
+// one slow service can't hold up the whole page.
+function withinTime<T>(work: Promise<T>, service: string, seconds = 8): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${service} didn't answer in time.`)), seconds * 1000);
+  });
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+}
+
 // "Sync now" for CRM leads runs as an action on this page.
-export const maxDuration = 60;
+// No maxDuration export on purpose: every page already gets 300 s (Fluid
+// compute's default on Vercel), and pages with their own value are deployed
+// as separate functions that each start cold, which slowed the first click.
 
 export default async function SettingsPage({
   searchParams,
@@ -234,36 +246,29 @@ export default async function SettingsPage({
     endsAt: d.endsAt ? d.endsAt.toISOString() : null,
   }));
 
-  let slackChannels: { id: string; name: string }[] = [];
-  let slackChannelsError: string | null = null;
-  if (workspace.slackAccessToken) {
-    try {
-      slackChannels = await listSlackChannels(workspace.slackAccessToken);
-    } catch (err) {
-      slackChannelsError = err instanceof Error ? err.message : "Unknown error";
-    }
-  }
+  // Three lookups in outside services: Slack's channels, the GoHighLevel
+  // sub-account's pipelines (for picking where opportunities open) and the
+  // sender domain's records at Resend. They ran one after another with no
+  // limit, so the page waited on all three in a row and hung as long as a
+  // slow one did. Now they run together, and each gives up after 8 seconds
+  // and falls back the way it did on an error.
+  const ghlToken = canManageWorkspacePerm && workspace.ghlLocationId ? workspace.ghlAccessToken : null;
+  const senderDomainId = workspace.senderDomainStatus !== "verified" ? workspace.senderDomainId : null;
+  const [slackResult, ghlResult, senderResult] = await Promise.allSettled([
+    workspace.slackAccessToken ? withinTime(listSlackChannels(workspace.slackAccessToken), "Slack") : Promise.resolve([]),
+    ghlToken && workspace.ghlLocationId ? withinTime(listGhlPipelines(ghlToken, workspace.ghlLocationId), "GoHighLevel") : Promise.resolve([]),
+    senderDomainId ? withinTime(getSenderDomainStatus(senderDomainId), "Resend") : Promise.resolve(null),
+  ]);
 
-  // The sub-account's pipelines, for picking where opportunities open.
-  let ghlPipelines: GhlPipeline[] = [];
-  let ghlPipelinesError: string | null = null;
-  if (canManageWorkspacePerm && workspace.ghlAccessToken && workspace.ghlLocationId) {
-    try {
-      ghlPipelines = await listGhlPipelines(workspace.ghlAccessToken, workspace.ghlLocationId);
-    } catch {
-      ghlPipelinesError = "Couldn't load the pipelines from GoHighLevel right now.";
-    }
-  }
+  const slackChannels: { id: string; name: string }[] = slackResult.status === "fulfilled" ? slackResult.value : [];
+  const slackChannelsError =
+    slackResult.status === "rejected" ? (slackResult.reason instanceof Error ? slackResult.reason.message : "Unknown error") : null;
 
-  let senderRecords: SenderDomainRecord[] = [];
-  if (workspace.senderDomainId && workspace.senderDomainStatus !== "verified") {
-    try {
-      const live = await getSenderDomainStatus(workspace.senderDomainId);
-      senderRecords = live.records;
-    } catch {
-      // Resend lookup failed — fall back to showing the last known status below
-    }
-  }
+  const ghlPipelines: GhlPipeline[] = ghlResult.status === "fulfilled" ? ghlResult.value : [];
+  const ghlPipelinesError = ghlResult.status === "rejected" ? "Couldn't load the pipelines from GoHighLevel right now." : null;
+
+  // A failed Resend lookup falls back to the last known status below.
+  const senderRecords: SenderDomainRecord[] = senderResult.status === "fulfilled" ? (senderResult.value?.records ?? []) : [];
 
   return (
     <>

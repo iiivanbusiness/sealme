@@ -11,8 +11,10 @@ import { startCallFromTranscript } from "./actions";
 import { searchCallLeads, type CallLeadOption } from "@/app/(app)/leads/search-actions";
 
 // Writing up a long call, and the proposal or contract it asks for, run in
-// after() within this budget.
-export const maxDuration = 300;
+// after() within the page's budget.
+// No maxDuration export on purpose: every page already gets 300 s (Fluid
+// compute's default on Vercel), and pages with their own value are deployed
+// as separate functions that each start cold, which slowed the first click.
 
 const UPLOAD_SUBTITLE = "Upload the recording or paste the transcript. SealMe writes up the notes on the client's lead, and drafts a proposal or contract if you tick one.";
 

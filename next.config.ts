@@ -6,6 +6,11 @@ const nextConfig: NextConfig = {
   // body at 4.5 MB anyway, and the upload form stops files over 4 MB.
   experimental: {
     serverActions: { bodySizeLimit: "4.5mb" },
+    // No staleTimes on purpose: keeping dynamic pages in the client router
+    // for a while made a link back to a page seen seconds ago instant, but
+    // several flows count on a navigation reading fresh data (pushing to the
+    // same deal after starting another call, after sending a contract), and
+    // those showed the stale page. loading.tsx gives the instant feel instead.
   },
   // The PDF font (src/lib/pdf-fonts.ts) is read from disk by path, which
   // the build can't trace on its own. Every route: a contract PDF is also

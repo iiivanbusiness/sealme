@@ -2,6 +2,7 @@ import { AuthError } from "next-auth";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { signIn } from "@/lib/auth";
+import { HOME_PATH } from "@/lib/home";
 import ThemeToggle from "@/components/ThemeToggle";
 import BrandLogo from "@/components/BrandLogo";
 import GoogleIcon from "@/components/GoogleIcon";
@@ -61,7 +62,7 @@ export default async function LoginPage({
         email: formData.get("email"),
         password: formData.get("password"),
         code: formData.get("code"),
-        redirectTo: callbackUrl || "/",
+        redirectTo: callbackUrl || HOME_PATH,
       });
     } catch (err) {
       if (err instanceof AuthError) {
@@ -73,7 +74,7 @@ export default async function LoginPage({
 
   async function continueWithGoogle() {
     "use server";
-    await signIn("google", { redirectTo: callbackUrl || "/" });
+    await signIn("google", { redirectTo: callbackUrl || HOME_PATH });
   }
 
   return (

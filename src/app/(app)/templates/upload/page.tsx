@@ -5,7 +5,9 @@ import UploadContract from "./UploadContract";
 
 // Finding the fields means reading the whole contract with Claude, which
 // can take a minute or more on a long one.
-export const maxDuration = 300;
+// No maxDuration export on purpose: every page already gets 300 s (Fluid
+// compute's default on Vercel), and pages with their own value are deployed
+// as separate functions that each start cold, which slowed the first click.
 
 // ?kind comes from the Templates tab the upload started on, so the
 // template lands in that list.

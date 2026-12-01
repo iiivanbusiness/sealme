@@ -28,8 +28,10 @@ import { deleteCall, mergeLeadInto, moveCallToLead, searchLeadsToJoin } from "..
 import { createFromCall } from "../document-actions";
 
 // Writing a proposal or contract from a call (an action on this page) waits
-// on Claude; give it room beyond the default.
-export const maxDuration = 300;
+// on Claude, for up to the page's whole budget.
+// No maxDuration export on purpose: every page already gets 300 s (Fluid
+// compute's default on Vercel), and pages with their own value are deployed
+// as separate functions that each start cold, which slowed the first click.
 
 // Next-step dates are stored as UTC midnight, so formatting in UTC shows the
 // day that was picked, for every viewer.

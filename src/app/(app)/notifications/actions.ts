@@ -1,6 +1,5 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
 import { auth } from "@/lib/auth";
 import { scheduleWebhookRetries } from "@/lib/webhooks";
@@ -20,6 +19,10 @@ export async function getUnreadNotifications(): Promise<UnreadNotifications> {
 
 // Scoped to `userId: currentUser.id` so a viewer can only ever mark their
 // own notifications read, never someone else's by guessing an id.
+// No revalidatePath: only the bell shows notifications, and it already
+// updates itself (and polls). Revalidating made Next render the current
+// page and the app frame again in the same request, so a click on a
+// notification waited on that before it could even start to navigate.
 export async function markNotificationRead(id: string) {
   const session = await auth();
   const email = session?.user?.email;
@@ -27,7 +30,6 @@ export async function markNotificationRead(id: string) {
   const user = await prisma.user.findUnique({ where: { email }, select: { id: true } });
   if (!user) return;
   await prisma.notification.updateMany({ where: { id, userId: user.id }, data: { readAt: new Date() } });
-  revalidatePath("/", "layout");
 }
 
 export async function markAllNotificationsRead() {
@@ -37,5 +39,4 @@ export async function markAllNotificationsRead() {
   const user = await prisma.user.findUnique({ where: { email }, select: { id: true } });
   if (!user) return;
   await prisma.notification.updateMany({ where: { userId: user.id, readAt: null }, data: { readAt: new Date() } });
-  revalidatePath("/", "layout");
 }

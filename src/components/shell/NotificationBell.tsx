@@ -32,7 +32,7 @@ export async function fetchUnreadNotifications(signal: AbortSignal, fetchImpl: t
 type NotificationsValue = {
   unreadCount: number;
   items: NotificationItem[];
-  open: (item: NotificationItem) => Promise<void>;
+  open: (item: NotificationItem) => void;
   markAllRead: () => Promise<void>;
 };
 
@@ -65,18 +65,20 @@ export function NotificationsProvider({ initialUnreadCount, initialItems, childr
 
   useEffect(() => () => pollRef.current?.abort(), []);
 
-  async function open(item: NotificationItem) {
+  function open(item: NotificationItem) {
     if (!item.readAt) {
       pollRef.current?.abort();
       const now = new Date().toISOString();
       setItems((prev) => prev.map((n) => (n.id === item.id ? { ...n, readAt: now } : n)));
       setUnreadCount((c) => Math.max(0, c - 1));
+      // Saved in the background: the bell already shows it read, and the
+      // click shouldn't wait on the save before going where it points.
       savingRef.current++;
-      try {
-        await markNotificationRead(item.id).catch(() => {});
-      } finally {
-        savingRef.current--;
-      }
+      void markNotificationRead(item.id)
+        .catch(() => {})
+        .finally(() => {
+          savingRef.current--;
+        });
     }
     if (item.linkUrl) router.push(item.linkUrl);
   }
@@ -215,7 +217,7 @@ export default function NotificationBell({ variant, buttonClassName }: { variant
                   className={item.readAt ? s.noteItem : `${s.noteItem} ${s.noteUnread}`}
                   onClick={() => {
                     setOpen(false);
-                    void ctx?.open(item);
+                    ctx?.open(item);
                   }}
                 >
                   <span className={s.noteItemTitle}>

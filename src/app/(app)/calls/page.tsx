@@ -16,8 +16,10 @@ import { addUploadedCall, discardCall, processCall } from "./actions";
 
 // Processing runs in after() on the action's request.
 // A call that asked for a contract reads the terms, drafts it and runs two
-// more model passes, so it gets the longest window.
-export const maxDuration = 300;
+// more model passes, so it needs the longest window.
+// No maxDuration export on purpose: every page already gets 300 s (Fluid
+// compute's default on Vercel), and pages with their own value are deployed
+// as separate functions that each start cold, which slowed the first click.
 
 const HISTORY_SHOWN = 100;
 const SOURCE_LABEL: Record<string, string> = { phone: "Phone", upload: "Upload", desktop: "Desktop", paste: "Pasted", app: "Recorded on iPhone" };
@@ -100,6 +102,10 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
     </Link>
   );
   const historyCost = history.reduce((sum, c) => sum + callCostUsd(c), 0);
+  // One array for every card: the page payload sends a shared array once,
+  // where a fresh copy per card sent up to 2,000 leads again for each
+  // waiting call, on every refresh while one is being processed.
+  const leadOptions = leads.map((l) => ({ id: l.id, name: l.name, detail: l.company ?? l.phone ?? "" }));
 
   return (
     <>
@@ -140,7 +146,7 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
                   wantsProposal: c.wantsProposal,
                   wantsContract: c.wantsContract || c.mode === "sales",
                 }}
-                leads={leads.map((l) => ({ id: l.id, name: l.name, detail: l.company ?? l.phone ?? "" }))}
+                leads={leadOptions}
                 processAction={processCall.bind(null, c.id)}
                 discardAction={discardCall.bind(null, c.id)}
                 notesOnly={phone}

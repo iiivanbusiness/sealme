@@ -1,6 +1,7 @@
 import type { NextAuthConfig } from "next-auth";
 import { NextResponse } from "next/server";
 import { isPhoneAppUserAgent, phoneAppRedirect } from "@/lib/phone-app";
+import { HOME_PATH } from "@/lib/home";
 
 export const authConfig = {
   pages: { signIn: "/login" },
@@ -16,8 +17,13 @@ export const authConfig = {
       return session;
     },
     authorized({ auth, request }) {
+      // The front door (the desktop app opens here): sent on right from the
+      // proxy, near the person, instead of rendering a page in the server's
+      // region only for it to redirect. src/app/page.tsx stays as a fallback.
+      if (request.nextUrl.pathname === "/") {
+        return NextResponse.redirect(new URL(auth?.user ? HOME_PATH : "/login", request.nextUrl));
+      }
       const isPublic =
-        request.nextUrl.pathname === "/" ||
         request.nextUrl.pathname.startsWith("/login") ||
         request.nextUrl.pathname.startsWith("/sign") ||
         // A proposal's page, opened by the client from the rep's link or email.

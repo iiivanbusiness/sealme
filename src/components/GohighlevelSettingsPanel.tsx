@@ -91,6 +91,9 @@ export default function GohighlevelSettingsPanel({
         <div className="flex items-center gap-2">
           <select id="ghl-stage" name="stage" defaultValue={selected} className="input min-w-0 flex-1" style={{ fontSize: "12.5px", padding: "7px 10px" }}>
             <option value="">No opportunities, just notes and tasks</option>
+            {/* Pipelines didn't load: keep the saved stage selectable, so Save
+                can't quietly turn opportunities off. */}
+            {selected && pipelines.length === 0 && <option value={selected}>The stage you picked before</option>}
             {pipelines.map((p) => (
               <optgroup key={p.id} label={p.name}>
                 {p.stages.map((s) => (

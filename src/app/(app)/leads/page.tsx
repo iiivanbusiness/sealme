@@ -20,8 +20,10 @@ import { cookieTimeZone } from "@/lib/viewer-time";
 import { dayLabel } from "@/lib/day-label";
 import RefreshWhile from "@/components/RefreshWhile";
 
-// The CRM catch-up below runs after the page is sent, within this budget.
-export const maxDuration = 60;
+// The CRM catch-up below runs after the page is sent, within the page's budget.
+// No maxDuration export on purpose: every page already gets 300 s (Fluid
+// compute's default on Vercel), and pages with their own value are deployed
+// as separate functions that each start cold, which slowed the first click.
 
 const TAB_LABEL: Record<LeadTab, string> = { active: "Active", clients: "Clients", inactive: "Inactive", all: "All" };
 
