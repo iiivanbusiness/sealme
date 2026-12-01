@@ -127,7 +127,7 @@ export default function CompanionPanel({ upcomingEvents, fastPoll = false }: { u
     // here too would override an explicit pick of Calendar/Notes made while
     // a call happened to already be running.
 
-    // AppShell-style pattern (see LocalCaptureBanner) — this window doesn't
+    // Same pattern as the shell's live call pill (LiveCall.tsx): this window doesn't
     // remount on its own just because a call starts, so a plain mount-time
     // read wouldn't notice one beginning after this window was already
     // open. Jump to "live" only on the null -> non-null transition (a

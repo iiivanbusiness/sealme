@@ -7,13 +7,14 @@ const { invoke, discardLocalCapture, discardLiveCall } = vi.hoisted(() => ({
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@/app/(app)/deals/new/actions", () => ({ discardLocalCapture }));
-vi.mock("@/app/(app)/deals/new/live-actions", () => ({ discardLiveCall, liveCallState: vi.fn() }));
+vi.mock("@/app/(app)/deals/new/live-actions", () => ({ discardLiveCall }));
 
 import {
   stopCapture,
   discardCapture,
   readCaptureSession,
   captureEndedAs,
+  fetchLiveCallState,
   LOCAL_CAPTURE_STORAGE_KEY,
   LOCAL_CAPTURE_ENDED_KEY,
   LOCAL_CAPTURE_EVENT,
@@ -139,5 +140,36 @@ describe("captureEndedAs", () => {
     await stopCapture(call1);
     expect(captureEndedAs(call2)).toBeNull();
     expect(store.get(LOCAL_CAPTURE_ENDED_KEY)).not.toContain("token-1");
+  });
+});
+
+describe("fetchLiveCallState", () => {
+  const live = { status: "recording", leadId: "lead-1", leadName: "Priya Shah", leadCompany: null, startedAt: "2026-11-30T10:00:00.000Z", heard: "", words: 0, docs: [], filledFields: [], canMake: { proposal: true, contract: true } };
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  it("asks the GET route, never a server action, uncached and abortable", async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify(live), { status: 200 }));
+    const controller = new AbortController();
+    expect(await fetchLiveCallState("call 1/x", controller.signal)).toEqual(live);
+    expect(fetchMock).toHaveBeenCalledWith("/api/live-call/call%201%2Fx", { cache: "no-store", signal: controller.signal });
+  });
+
+  it("is null for a call that's gone or that this rep can't see", async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: "This call isn't available" }), { status: 404 }));
+    expect(await fetchLiveCallState("call-1")).toBeNull();
+  });
+
+  it("throws on any other failure, so the last answer stays until the next check", async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: "Not signed in" }), { status: 401 }));
+    await expect(fetchLiveCallState("call-1")).rejects.toThrow(/401/);
+    fetchMock.mockResolvedValue(new Response("oops", { status: 500 }));
+    await expect(fetchLiveCallState("call-1")).rejects.toThrow(/500/);
+    fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+    await expect(fetchLiveCallState("call-1")).rejects.toThrow("Failed to fetch");
   });
 });

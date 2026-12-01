@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState, useTransition } from "react";
 import type { GetStartedStep } from "@/lib/get-started";
 import { useGuideSeen } from "@/lib/guide-seen";
+import ui from "./ui.module.css";
 
 // The setup guide at the top of the Dashboard, opened from "Setup guide" in
 // the menu (see lib/get-started.ts).
@@ -38,9 +39,9 @@ export default function GetStarted({ steps, userId, hideAction }: { steps: GetSt
   }
 
   return (
-    <section id="setup" aria-labelledby="get-started-title" className="glass-card glass-card-solid mb-6 scroll-mt-4 p-5">
+    <section id="setup" aria-labelledby="get-started-title" className={`${ui.card} scroll-mt-4`}>
       <div className="mb-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <h2 id="get-started-title" className="text-[15px] font-medium">Set up SealMe</h2>
+        <h2 id="get-started-title" className={ui.cardTitle}>Set up SealMe</h2>
         <button type="button" disabled={pending} onClick={hide} className="text-[12.5px] font-medium" style={{ color: "var(--ink-muted)" }}>
           {pending ? "Hiding…" : "Hide"}
         </button>
@@ -50,14 +51,14 @@ export default function GetStarted({ steps, userId, hideAction }: { steps: GetSt
       </div>
       <div className="mb-4 mt-2.5 flex items-center gap-3">
         <div className="h-1.5 w-28 overflow-hidden rounded-full" style={{ background: "var(--hairline)" }} aria-hidden>
-          <div className="h-1.5 rounded-full" style={{ width: `${Math.round((done / required.length) * 100)}%`, background: "var(--ink)" }} />
+          <div className="h-1.5 rounded-full" style={{ width: `${Math.round((done / required.length) * 100)}%`, background: "var(--grad)" }} />
         </div>
         <span className="text-[12.5px]" style={{ color: "var(--ink-muted)" }}>
           {done} of {required.length} done
         </span>
       </div>
 
-      <ol className="overflow-hidden rounded-[14px]" style={{ border: "1px solid var(--hairline)", background: "var(--surface-1)" }}>
+      <ol className="overflow-hidden rounded-[14px]" style={{ border: "1px solid var(--hairline)", background: "var(--surface-soft)" }}>
         {[...required, ...optional].map((s, i) => {
           const finished = isDone(s);
           const isNext = s.id === next.id;
@@ -72,7 +73,7 @@ export default function GetStarted({ steps, userId, hideAction }: { steps: GetSt
                   <span
                     aria-hidden
                     className="flex h-[22px] w-[22px] flex-none items-center justify-center rounded-full"
-                    style={finished ? { background: "var(--ink)", color: "var(--surface-1)" } : { boxShadow: `inset 0 0 0 1.5px ${isNext ? "var(--ink)" : "var(--hairline)"}` }}
+                    style={finished ? { background: "var(--violet)", color: "#fff" } : { boxShadow: `inset 0 0 0 1.5px ${isNext ? "var(--violet)" : "var(--hairline)"}` }}
                   >
                     {finished && (
                       <svg viewBox="0 0 16 16" width={12} height={12} fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">

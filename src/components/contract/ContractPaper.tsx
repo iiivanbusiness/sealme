@@ -547,10 +547,13 @@ function reducedMotion(): boolean {
   return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-// Clear of the header at the top and the floating action bar at the bottom.
+// Clear of the header at the top (the sticky top bar, taller in the iPhone
+// app with the safe area: its height is the page's scroll-padding-top) and
+// the floating action bar at the bottom.
 function inView(el: HTMLElement): boolean {
   const r = el.getBoundingClientRect();
-  return r.top >= 80 && r.bottom <= window.innerHeight - 150;
+  const pad = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+  return r.top >= Math.max(80, pad + 8) && r.bottom <= window.innerHeight - 150;
 }
 
 function revealIfHidden(el: HTMLElement) {

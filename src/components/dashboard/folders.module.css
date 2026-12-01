@@ -1,0 +1,136 @@
+/* The four numbers as folders: a tab, the back, two sheets peeking out and
+   the front with the number (the approved violet prototype). Value signed
+   is the highlighted dark violet folder. */
+
+.metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
+
+.folder {
+  position: relative;
+  min-width: 0;
+  padding-top: 22px;
+  perspective: 900px;
+  animation: rise .65s cubic-bezier(.2, .8, .2, 1) both;
+}
+.tab { position: absolute; top: 0; left: 0; width: 44%; height: 34px; border-radius: 14px 14px 0 0; background: var(--folder-back); }
+.tab::after {
+  content: "";
+  position: absolute;
+  left: 100%;
+  bottom: 16px;
+  width: 16px;
+  height: 16px;
+  background: radial-gradient(circle at 100% 0, transparent 15.5px, var(--folder-back) 16px);
+}
+.back { position: absolute; top: 18px; left: 0; right: 0; bottom: 0; border-radius: 0 20px 20px 20px; background: var(--folder-back); }
+.sheet {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 25px;
+  height: 64px;
+  border-radius: 12px;
+  background: var(--folder-paper);
+  border: 1px solid rgba(106, 76, 245, .12);
+  transition: transform .5s cubic-bezier(.2, .8, .2, 1);
+}
+.s1 { transform: rotate(-2.5deg) translateY(3px); }
+.s2 { left: 24px; right: 8px; transform: rotate(2deg); background: #fff; }
+:global(:root[data-theme="dark"]) .s2 { background: #4a3f92; border-color: transparent; }
+
+.front {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 154px;
+  margin-top: 16px;
+  padding: 16px 18px;
+  overflow: hidden;
+  border-radius: 20px;
+  background: var(--surface-1);
+  box-shadow: var(--shadow-2);
+  transform-origin: 50% 100%;
+  transition: transform .5s cubic-bezier(.2, .8, .2, 1), box-shadow .3s;
+}
+:global(:root[data-theme="dark"]) .front { border: 1px solid var(--hairline); box-shadow: var(--shadow-2), inset 0 1px 0 rgba(255, 255, 255, .05); }
+
+/* Hover opens the folder: the front tips back, the sheets rise. */
+.folder:hover .front { transform: rotateX(-11deg) translateY(3px); }
+.folder:hover .s1 { transform: rotate(-5deg) translateY(-12px); }
+.folder:hover .s2 { transform: rotate(4.5deg) translateY(-19px); }
+
+.top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px; background: var(--violet-soft); color: var(--violet-ink); }
+
+.delta { display: inline-flex; align-items: center; gap: 3px; padding: 3px 8px; border-radius: 99px; font-size: 12px; font-weight: 600; line-height: 1.35; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.deltaUp { background: var(--good-soft); color: var(--good); }
+.deltaDown { background: var(--urgent-soft); color: var(--urgent); }
+.deltaNew { background: var(--violet-soft); color: var(--violet-ink); }
+.deltaFlat { background: var(--surface-2); color: var(--ink-muted); }
+
+.label { margin-top: 4px; font-size: 13.5px; font-weight: 500; color: var(--ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.valueRow { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.value {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--value-size, 32px);
+  font-weight: 600;
+  letter-spacing: -1.3px;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+}
+.valueSub { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; font-weight: 500; color: var(--ink-muted); }
+
+.foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; margin-top: auto; padding-top: 4px; }
+.sub { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: right; font-size: 12px; color: var(--ink-muted); }
+
+/* Value signed: the dark violet folder with the faint seal in the corner. */
+.hl { --folder-back: #3b2b92; --folder-paper: #5a46c8; }
+.folder.hl .s2 { background: #7b66e6; border-color: transparent; }
+.folder.hl .front {
+  color: #fff;
+  border: 0;
+  background: radial-gradient(130% 120% at 100% 0%, #7556ff 0%, #4a2fcf 46%, #291b78 100%);
+  box-shadow: 0 20px 38px -16px rgba(74, 47, 207, .8), inset 0 1px 0 rgba(255, 255, 255, .25);
+}
+.folder.hl .label, .folder.hl .sub, .folder.hl .valueSub { color: rgba(255, 255, 255, .8); }
+.folder.hl .icon { background: rgba(255, 255, 255, .16); color: #fff; }
+/* On the dark folder every change keeps to white; the arrow says which way. */
+.folder.hl .delta { background: rgba(255, 255, 255, .18); color: #fff; }
+.folder.hl .avStack > span { box-shadow: 0 0 0 2px #3a2590; }
+.hlMark { position: absolute; right: -26px; bottom: -30px; width: 120px; height: 120px; opacity: .14; pointer-events: none; }
+.front > :not(.hlMark) { position: relative; }
+
+.avStack { flex: none; }
+
+@keyframes rise { from { transform: translateY(12px); } to { transform: none; } }
+
+@container (max-width: 1000px) {
+  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (max-width: 600px) {
+  .metrics { gap: 12px; }
+  .folder { padding-top: 18px; }
+  .tab { height: 30px; }
+  .front { min-height: 140px; padding: 13px 13px 12px; border-radius: 18px; }
+  .icon { width: 30px; height: 30px; border-radius: 9px; }
+  .value { font-size: calc(var(--value-size, 32px) * .78); letter-spacing: -1px; }
+  .label { font-size: 12.5px; margin-top: 0; }
+  .sub { display: none; }
+  .delta { font-size: 11px; padding: 2px 6px; }
+}
+/* Narrower than any phone we test (zoomed in, or a split screen): one a row. */
+@container (max-width: 320px) {
+  .metrics { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .folder { animation: none; }
+  .sheet, .front { transition: none; }
+  .folder:hover .front, .folder:hover .s1, .folder:hover .s2 { transform: none; }
+  .folder:hover .s1 { transform: rotate(-2.5deg) translateY(3px); }
+  .folder:hover .s2 { transform: rotate(2deg); }
+}

@@ -1,104 +1,75 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useId, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import type { ActivityChart as ActivityChartData, ChartRate } from "@/lib/dashboard-overview";
 import StartCallLink from "@/components/StartCallLink";
 import { monotonePath, niceScale, shortCount, xLabelIndexes } from "./chart-math";
+import c from "./chart.module.css";
+import ui from "./ui.module.css";
 
-// Room around the plot for the y labels on the left and the dates below.
-const PAD = { top: 10, right: 6, bottom: 24, left: 30 };
+// The plot is drawn in this box and stretched to the card (the line keeps
+// its width with vector-effect), so the chart needs no measuring and draws
+// the same on the server.
+const W = 300;
+const H = 100;
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+type Mode = "calls" | "minutes";
+
 const plural = (v: number, one: string, many: string) => `${v.toLocaleString("en-US")} ${v === 1 ? one : many}`;
-
-function prefersReducedMotion(): boolean {
-  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+// "Mon, Nov 30": the weekday from the day itself (already on the viewer's
+// calendar), never from the browser's clock.
+function dayLabel(day: string, label: string): string {
+  const dow = new Date(`${day}T00:00:00Z`).getUTCDay();
+  return Number.isNaN(dow) ? label : `${WEEKDAYS[dow]}, ${label}`;
 }
 
-// Opened and Win rate: a small box each, the hint on hover.
+// Opened, Win rate: the value, then how it moved (or a short note like
+// "7 of 17" when there's nothing to compare), the hint on hover.
 function Rate({ rate }: { rate: ChartRate }) {
   const d = rate.delta;
-  const chipStyle = d?.dir === "down" ? { background: "color-mix(in srgb, var(--tone-urgent) 12%, transparent)", color: "var(--tone-urgent)" } : undefined;
+  const chip = d ? (d.dir === "up" ? ui.chipGood : d.dir === "down" ? ui.chipUrgent : ui.chipQuiet) : ui.chipQuiet;
+  const tag = d?.label ?? rate.note;
   return (
-    <div className="min-w-0 flex-1 rounded-[14px] px-3 py-2 sm:flex-none" style={{ background: "var(--surface-2)" }} title={rate.hint}>
-      <div className="truncate text-[11.5px]" style={{ color: "var(--ink-muted)" }}>{rate.label}</div>
-      <div className="mt-0.5 flex items-center gap-2">
-        <span className="font-mono-tab text-[16px] font-medium">{rate.value}</span>
-        {d && (
-          <span className={`chip font-mono-tab ${d.dir === "up" ? "chip-success" : d.dir === "flat" ? "chip-neutral" : ""}`} style={{ padding: "1px 7px", fontSize: 11, ...chipStyle }}>
-            {d.label}
-          </span>
-        )}
-      </div>
+    <div className={c.rate} title={rate.hint}>
+      <span className={c.rateK}>{rate.label}</span>
+      <b className={ui.mono}>{rate.value}</b>
+      {tag && <span className={`${ui.chip} ${chip} ${ui.mono}`}>{tag}</span>}
       <span className="sr-only">{rate.hint}</span>
     </div>
   );
 }
 
-// Calls a day over the last 30 days as a smooth area, with Opened and Win
-// rate beside the title. Drawn in SVG at the size the card gives it (a
-// ResizeObserver measures it), so the text in it never stretches. Hover, a
-// finger or the arrow keys show one day's count.
+// Calls a day over the last 30 days, or the minutes they took, as a smooth
+// area with the last day marked. Hover, a finger or the arrow keys read a
+// day out; Opened, Win rate and the average call sit under it.
 export default function ActivityChart({ chart }: { chart: ActivityChartData }) {
-  const { points, total, rates } = chart;
-  const boxRef = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  const { points, total, minutesTotal, averageCall, rates } = chart;
+  const [mode, setMode] = useState<Mode>("calls");
   const [active, setActive] = useState<number | null>(null);
-  // How the line comes in once the chart has its size: hidden for the
-  // first frames, then drawn in, or simply there for a viewer who asked for
-  // less motion.
-  const [reveal, setReveal] = useState<null | "animate" | "instant">(null);
-  const gradientId = useId().replace(/:/g, "");
+  const gradientId = `area${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
   const empty = total === 0;
+  const calls = mode === "calls";
 
-  useEffect(() => {
-    const el = boxRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    // Fires once right away, then on every resize.
-    const ro = new ResizeObserver(([entry]) => {
-      const w = Math.round(entry.contentRect.width);
-      const h = Math.round(entry.contentRect.height);
-      setSize((s) => (s && s.w === w && s.h === h ? s : { w, h }));
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  // Two frames after the first paint, so the hidden line is on screen
-  // before it's drawn in.
-  useEffect(() => {
-    if (!size || reveal) return;
-    let second = 0;
-    const first = requestAnimationFrame(() => {
-      second = requestAnimationFrame(() => setReveal(prefersReducedMotion() ? "instant" : "animate"));
-    });
-    return () => {
-      cancelAnimationFrame(first);
-      cancelAnimationFrame(second);
-    };
-  }, [size, reveal]);
-
-  const plotW = size ? Math.max(0, size.w - PAD.left - PAD.right) : 0;
-  const plotH = size ? Math.max(0, size.h - PAD.top - PAD.bottom) : 0;
-  const max = Math.max(0, ...points.map((p) => p.calls));
-  const { top, ticks } = niceScale(max);
-  const x = (i: number) => PAD.left + (points.length > 1 ? (i / (points.length - 1)) * plotW : plotW / 2);
-  const y = (v: number) => PAD.top + plotH - (v / top) * plotH;
-  const pts = points.map((p, i) => ({ x: x(i), y: y(p.calls) }));
+  const series = points.map((p) => (calls ? p.calls : (p.minutes ?? 0)));
+  const n = series.length;
+  const { top, ticks } = niceScale(Math.max(0, ...series));
+  const xPct = (i: number) => (n > 1 ? (i / (n - 1)) * 100 : 50);
+  const yPct = (v: number) => (top > 0 ? (v / top) * 100 : 0);
+  const pts = series.map((v, i) => ({ x: (xPct(i) / 100) * W, y: H - (yPct(v) / 100) * H }));
   const line = monotonePath(pts);
-  const baseline = PAD.top + plotH;
-  const area = pts.length > 1 ? `${line}L${pts[pts.length - 1].x},${baseline}L${pts[0].x},${baseline}Z` : "";
-  const labelAt = xLabelIndexes(points.length, size && size.w < 360 ? 3 : 5);
+  const area = n > 1 ? `${line}L${W},${H}L0,${H}Z` : "";
+  const labelAt = xLabelIndexes(n, 5);
 
   function pick(e: PointerEvent<HTMLDivElement>) {
-    if (!size || points.length === 0 || empty) return;
+    if (n === 0 || empty) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const px = e.clientX - rect.left - PAD.left;
-    const i = points.length > 1 ? Math.round((px / Math.max(1, plotW)) * (points.length - 1)) : 0;
-    setActive(Math.min(points.length - 1, Math.max(0, i)));
+    const at = n > 1 ? Math.round(((e.clientX - rect.left) / Math.max(1, rect.width)) * (n - 1)) : 0;
+    setActive(Math.min(n - 1, Math.max(0, at)));
   }
 
   function onKey(e: KeyboardEvent<HTMLDivElement>) {
-    if (points.length === 0 || empty) return;
-    const last = points.length - 1;
+    if (n === 0 || empty) return;
+    const last = n - 1;
     const at = active ?? last;
     let next: number | null = null;
     if (e.key === "ArrowLeft") next = Math.max(0, at - 1);
@@ -115,128 +86,122 @@ export default function ActivityChart({ chart }: { chart: ActivityChartData }) {
   }
 
   const shown = active !== null ? points[active] : null;
-  const tipLeft = active !== null && size ? Math.min(Math.max(x(active), 60), size.w - 60) : 0;
   const busiest = points.reduce<(typeof points)[number] | null>((b, p) => (!b || p.calls > b.calls ? p : b), null);
   const summary = empty
     ? "No calls in the last 30 days."
-    : `${plural(total, "call", "calls")} in the last 30 days${busiest ? `, the most on ${busiest.label} with ${plural(busiest.calls, "call", "calls")}` : ""}.`;
-  const lineStyle = reveal === "instant" ? undefined : reveal === "animate" ? { strokeDasharray: 1, strokeDashoffset: 0, transition: "stroke-dashoffset 700ms ease-out" } : { strokeDasharray: 1, strokeDashoffset: 1 };
-  const areaStyle = reveal === "instant" ? undefined : reveal === "animate" ? { opacity: 1, transition: "opacity 600ms ease-out 150ms" } : { opacity: 0 };
-  const tipTop = shown ? (y(shown.calls) - 44 >= 0 ? y(shown.calls) - 44 : y(shown.calls) + 12) : 0;
+    : `${plural(total, "call", "calls")} in the last 30 days${busiest ? `, the most on ${busiest.label} with ${plural(busiest.calls, "call", "calls")}` : ""}.${minutesTotal > 0 ? ` ${plural(minutesTotal, "minute", "minutes")} recorded.` : ""}`;
+  const said = shown ? `${shown.label}: ${plural(shown.calls, "call", "calls")}, ${plural(shown.minutes ?? 0, "minute", "minutes")}` : "";
+  const hoverX = active !== null ? xPct(active) : 0;
 
   return (
-    <section className="glass-card glass-card-solid flex min-h-[300px] min-w-0 flex-col p-4 sm:p-5 lg:col-span-2" aria-labelledby="activity-title">
-      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+    <section className={`${ui.card} ${c.card}`} aria-labelledby="chart-h" data-mode={mode}>
+      <div className={ui.cardHead}>
         <div className="min-w-0">
-          <div className="flex items-baseline gap-2">
-            <h2 id="activity-title" className="text-[15px] font-medium">Calls</h2>
-            <span className="text-[12.5px]" style={{ color: "var(--ink-muted)" }}>Last 30 days</span>
+          <h2 className={ui.cardTitle} id="chart-h">
+            {calls ? "Calls per day" : "Minutes per day"}
+          </h2>
+          <div className={ui.cardSub}>
+            <b className={ui.mono}>{(calls ? total : minutesTotal).toLocaleString("en-US")}</b> {calls ? (total === 1 ? "call" : "calls") : minutesTotal === 1 ? "minute" : "minutes"} in the last 30 days
           </div>
         </div>
-        {rates.length > 0 && (
-          <div className="flex w-full gap-2 sm:w-auto">
-            {rates.map((r) => (
-              <Rate key={r.label} rate={r} />
-            ))}
+        {!empty && (
+          <div className={c.seg} role="group" aria-label="Show calls or minutes">
+            <button type="button" aria-pressed={calls} onClick={() => setMode("calls")}>
+              Calls
+            </button>
+            <button type="button" aria-pressed={!calls} onClick={() => setMode("minutes")}>
+              Minutes
+            </button>
           </div>
         )}
       </div>
 
       <p className="sr-only">{summary}</p>
 
-      <div
-        ref={boxRef}
-        className="relative mt-4 min-h-[170px] flex-1 select-none"
-        style={{ touchAction: "pan-y" }}
-        tabIndex={empty ? -1 : 0}
-        role="group"
-        aria-label="Calls a day. Use the left and right arrow keys to read each day."
-        onPointerMove={pick}
-        onPointerDown={pick}
-        onPointerLeave={(e) => {
-          if (e.pointerType === "mouse") setActive(null);
-        }}
-        onFocus={() => setActive((a) => a ?? (empty ? null : points.length - 1))}
-        onBlur={() => setActive(null)}
-        onKeyDown={onKey}
-      >
-        {size && plotW > 0 && plotH > 0 && (
-          <svg aria-hidden width={size.w} height={size.h} className="absolute inset-0 block overflow-visible">
+      <div className={c.chart}>
+        <div className={c.y} aria-hidden>
+          {ticks.map((t, k) => (
+            <span key={k} style={{ bottom: `${k * 50}%` }}>
+              {shortCount(t)}
+            </span>
+          ))}
+        </div>
+        <div
+          className={c.plot}
+          tabIndex={empty ? -1 : 0}
+          role="group"
+          aria-label={`${calls ? "Calls" : "Minutes"} a day. Use the left and right arrow keys to read each day.`}
+          onPointerMove={pick}
+          onPointerDown={pick}
+          onPointerLeave={(e) => {
+            if (e.pointerType === "mouse") setActive(null);
+          }}
+          onFocus={() => setActive((a) => a ?? (empty || n === 0 ? null : n - 1))}
+          onBlur={() => setActive(null)}
+          onKeyDown={onKey}
+        >
+          <svg className={c.svg} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden>
             <defs>
               <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="var(--ink)" stopOpacity={0.14} />
-                <stop offset="100%" stopColor="var(--ink)" stopOpacity={0} />
+                <stop offset="0%" className={c.stop0} />
+                <stop offset="100%" className={c.stop1} />
               </linearGradient>
             </defs>
-
-            {ticks.map((t) => (
-              <g key={t}>
-                <line x1={PAD.left} x2={PAD.left + plotW} y1={y(t)} y2={y(t)} stroke="var(--hairline-soft)" strokeWidth={1} strokeDasharray={t === 0 ? undefined : "3 4"} />
-                <text x={PAD.left - 8} y={y(t)} dy="0.32em" textAnchor="end" fontSize={11} fill="var(--ink-muted)" className="font-mono-tab">
-                  {shortCount(t)}
-                </text>
-              </g>
-            ))}
-
-            {labelAt.map((i, k) => (
-              <text
-                key={i}
-                x={x(i)}
-                y={size.h - 6}
-                textAnchor={k === 0 ? "start" : k === labelAt.length - 1 ? "end" : "middle"}
-                fontSize={11}
-                fill="var(--ink-muted)"
-              >
-                {points[i].label}
-              </text>
-            ))}
-
-            {empty ? (
-              <line x1={PAD.left} x2={PAD.left + plotW} y1={baseline} y2={baseline} stroke="var(--ink-muted)" strokeOpacity={0.5} strokeWidth={2} strokeLinecap="round" />
-            ) : (
+            <line className={c.grid} x1="0" y1="0" x2={W} y2="0" vectorEffect="non-scaling-stroke" />
+            <line className={c.grid} x1="0" y1={H / 2} x2={W} y2={H / 2} vectorEffect="non-scaling-stroke" />
+            <line className={c.base} x1="0" y1={H} x2={W} y2={H} vectorEffect="non-scaling-stroke" />
+            {!empty && n > 1 && (
               <>
-                <path d={area} fill={`url(#${gradientId})`} style={areaStyle} />
-                <path
-                  d={line}
-                  fill="none"
-                  stroke="var(--ink)"
-                  strokeWidth={2}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  pathLength={1}
-                  style={lineStyle}
-                />
+                <path className={c.area} d={area} style={{ d: `path('${area}')` } as CSSProperties} fill={`url(#${gradientId})`} />
+                <path className={c.line} d={line} style={{ d: `path('${line}')` } as CSSProperties} vectorEffect="non-scaling-stroke" />
               </>
             )}
-
-            {shown && active !== null && (
-              <g>
-                <line x1={x(active)} x2={x(active)} y1={PAD.top} y2={baseline} stroke="var(--ink-muted)" strokeOpacity={0.6} strokeWidth={1} />
-                <circle cx={x(active)} cy={y(shown.calls)} r={4.5} fill="var(--surface-1)" stroke="var(--ink)" strokeWidth={2} />
-              </g>
-            )}
           </svg>
-        )}
-
-        {shown && active !== null && size && (
-          <div
-            className="pointer-events-none absolute z-10 -translate-x-1/2 whitespace-nowrap rounded-[10px] px-2.5 py-1.5 text-[12px] font-medium"
-            style={{ left: tipLeft, top: tipTop, background: "var(--surface-inverted)", color: "var(--on-surface-inverted)", boxShadow: "var(--shadow-pop)" }}
-          >
-            {shown.label} · {plural(shown.calls, "call", "calls")}
+          {!empty && n > 0 && <div className={c.end} style={{ left: "100%", bottom: `${yPct(series[n - 1])}%` }} aria-hidden />}
+          {shown && active !== null && (
+            <>
+              <div className={c.guide} style={{ left: `${hoverX}%` }} aria-hidden />
+              <div className={c.dot} style={{ left: `${hoverX}%`, bottom: `${yPct(series[active])}%` }} aria-hidden />
+              <div className={c.tip} style={{ left: `${Math.min(86, Math.max(14, hoverX))}%` }} aria-hidden>
+                <b>{dayLabel(shown.day, shown.label)}</b>
+                <span>
+                  {plural(shown.calls, "call", "calls")} · {(shown.minutes ?? 0).toLocaleString("en-US")} min
+                </span>
+              </div>
+            </>
+          )}
+          <div className="sr-only" aria-live="polite">
+            {said}
           </div>
-        )}
-        <div className="sr-only" aria-live="polite">
-          {shown ? `${shown.label}: ${plural(shown.calls, "call", "calls")}` : ""}
+          {empty && (
+            <div className={c.empty}>
+              <div>No calls in the last 30 days</div>
+              <StartCallLink className={`${ui.btn} ${ui.btnXs} ${ui.btnSoft}`}>Start a call</StartCallLink>
+            </div>
+          )}
         </div>
-
-        {empty && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-4 text-center" style={{ paddingBottom: PAD.bottom }}>
-            <div className="text-[13.5px]" style={{ color: "var(--ink-muted)" }}>No calls in the last 30 days</div>
-            <StartCallLink className="btn btn-secondary btn-sm">Start a call</StartCallLink>
-          </div>
-        )}
+        <div className={c.x} aria-hidden>
+          {labelAt.map((i, k) => (
+            <span key={i} data-k={k} data-edge={k === 0 ? "first" : k === labelAt.length - 1 ? "last" : undefined} style={{ left: `${xPct(i)}%` }}>
+              {points[i].label}
+            </span>
+          ))}
+        </div>
       </div>
+
+      {(rates.length > 0 || averageCall) && (
+        <div className={c.rates}>
+          {rates.map((r) => (
+            <Rate key={r.label} rate={r} />
+          ))}
+          {averageCall && (
+            <div className={c.rate} title="Minutes per call, counting calls that were recorded">
+              <span className={c.rateK}>Average call</span>
+              <b className={ui.mono}>{averageCall}</b>
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }

@@ -1,0 +1,476 @@
+/* The app frame (the approved violet prototype): the icon rail, the dark
+   dock, the column with the top bar and the page, and on a phone the
+   header, the tab bar and the dock as a drawer. Everything here that
+   depends on the frame's state (.dockClosed, .drawerOpen) lives in this
+   one module. Widths: the dock is an overlay at 1100px and below, a phone
+   layout below 768px. Z order: top bar and phone header 20, dock 25
+   (overlay 45, scrim 44), rail 30 (46 over the overlay so the dock slides
+   out from under it, as in the prototype), tab bar 40, drawer 50. */
+
+.frame {
+  display: flex;
+  align-items: stretch;
+  min-height: 100dvh;
+  background: var(--canvas);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---------- Rail ---------- */
+.rail {
+  flex: 0 0 72px;
+  width: 72px;
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  height: 100dvh;
+  z-index: 30;
+  background: var(--rail);
+  border-right: 1px solid var(--rail-line);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.railInner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  padding: 18px 0;
+}
+.railGroup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.railSep {
+  width: 28px;
+  height: 1px;
+  flex: none;
+  background: var(--rail-line);
+}
+.railForm {
+  display: contents;
+}
+.railLogo {
+  width: 58px;
+  height: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+}
+.rail .railSeal {
+  transform-origin: 30% 80%;
+  transition: transform .45s cubic-bezier(.3, 1.6, .5, 1);
+}
+.railLogo:hover .railSeal,
+.railLogo:focus-visible .railSeal {
+  transform: rotate(-8deg) translateY(-2px);
+}
+.railBtn {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--rail-ink);
+  cursor: pointer;
+  text-decoration: none;
+}
+/* Two classes: links and svgs get a theme-fade transition from globals.css
+   that would otherwise drop the press and the plus's turn. */
+.rail .railBtn {
+  transition: background-color .2s, color .2s, transform .2s;
+}
+.railBtn:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+.railBtn:active {
+  transform: scale(.94);
+}
+.railBtn.railOn,
+.railBtn.railOn:hover {
+  background: var(--rail-active);
+  color: var(--violet-ink);
+}
+.railBtn.railOn::before {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: 11px;
+  bottom: 11px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--violet);
+}
+/* The tooltip: each icon's name, beside the rail. */
+.railBtn[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: calc(100% + 12px);
+  top: 50%;
+  z-index: 60;
+  transform: translate(-4px, -50%);
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--canvas);
+  box-shadow: var(--shadow-2);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: 0;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .15s, transform .15s;
+}
+.railBtn:hover::after,
+.railBtn:focus-visible::after {
+  opacity: 1;
+  transform: translate(0, -50%);
+}
+.railBtn[aria-expanded="true"]::after {
+  opacity: 0;
+}
+.railBtn.railPlus,
+.railBtn.railPlus:hover {
+  background: var(--grad);
+  color: #fff;
+  box-shadow: 0 8px 18px -8px rgba(91, 59, 232, .85), inset 0 1px 0 rgba(255, 255, 255, .25);
+}
+.rail .railPlus svg {
+  transition: transform .35s cubic-bezier(.3, 1.4, .5, 1);
+}
+.rail .railPlus:hover svg {
+  transform: rotate(90deg);
+}
+
+/* A short window (the desktop app can be 600px tall): tighter, so every
+   icon still fits without the rail scrolling (a scrolling rail would clip
+   the tooltips). */
+@media (min-width: 768px) and (max-height: 760px) {
+  .railInner { gap: 12px; padding: 12px 0; }
+  .railGroup { gap: 4px; }
+  .railBtn { width: 40px; height: 40px; border-radius: 12px; }
+  .railBtn.railOn::before { left: -16px; top: 10px; bottom: 10px; }
+}
+@media (min-width: 768px) and (max-height: 640px) {
+  .railInner { gap: 8px; padding: 8px 0; }
+  .railLogo { height: 36px; }
+  .railBtn { width: 36px; height: 36px; border-radius: 11px; }
+  .railBtn.railOn::before { left: -18px; top: 9px; bottom: 9px; }
+}
+
+/* ---------- Dock (the dark menu) ---------- */
+.dock {
+  flex: 0 0 272px;
+  width: 272px;
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  height: 100dvh;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 20px 16px 18px;
+  background: var(--dock);
+  color: var(--dock-ink);
+  font-size: 14px;
+  line-height: 1.45;
+  letter-spacing: normal;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--dock-3) transparent;
+  outline: none;
+  transition: margin-left .38s cubic-bezier(.2, .8, .2, 1), opacity .28s, visibility 0s;
+}
+.dock > * {
+  position: relative;
+  flex-shrink: 0;
+}
+/* The soft violet light at the top of the dock. */
+.dock > .dockGlow {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 340px;
+  background: radial-gradient(90% 70% at 8% 0%, rgba(124, 92, 255, .3), transparent 70%);
+  pointer-events: none;
+}
+:global(:root[data-theme="dark"]) .dock {
+  border-right: 1px solid var(--hairline);
+}
+.dock :focus-visible {
+  outline: 2px solid #8e74ff;
+  outline-offset: 2px;
+}
+.dockClosed .dock {
+  margin-left: -272px;
+  opacity: 0;
+  visibility: hidden;
+  transition: margin-left .38s cubic-bezier(.2, .8, .2, 1), opacity .28s, visibility 0s .38s;
+}
+/* "Close the menu" at the dock's foot: only over the page. */
+.dock .dockClose {
+  display: none;
+}
+@media (min-width: 768px) {
+  /* The sections and Feedback, Settings and Sign out are in the rail. */
+  .dock .phoneOnly {
+    display: none;
+  }
+}
+
+.scrim {
+  display: none;
+}
+
+/* ---------- The column: top bar, banners, the page ---------- */
+.column {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  /* Room for the phone's tab bar (0 on a computer). */
+  padding-bottom: var(--shell-bottom, 0px);
+}
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  /* --shell-bar (globals.css): page anchors and sticky parts of a page
+     count on this height. */
+  min-height: var(--shell-bar, 73px);
+  padding: 14px 28px;
+  border-bottom: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--canvas) 84%, transparent);
+  -webkit-backdrop-filter: saturate(160%) blur(14px);
+  backdrop-filter: saturate(160%) blur(14px);
+  font-size: 14px;
+  line-height: 1.45;
+  /* Its pieces drop details as the column narrows (bar.module.css). An
+     unnamed container on purpose: CSS Modules scope container names per
+     file, so a name set here wouldn't match a query in another module. */
+  container-type: inline-size;
+}
+/* "Show the menu": only when the dock is folded away or is an overlay. */
+.topbar .panelOpen {
+  display: none;
+}
+.dockClosed .topbar .panelOpen {
+  display: grid;
+}
+
+/* The banners line up with the page under them (each has its own 14px
+   side margin). */
+.banners {
+  width: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 0 14px;
+}
+.banners:empty {
+  display: none;
+}
+
+.main {
+  flex: 1 0 auto;
+  width: 100%;
+  min-width: 0;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 28px 28px 40px;
+}
+
+/* ---------- Phone header and tab bar ---------- */
+.mtop {
+  display: none;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  align-items: center;
+  gap: 8px;
+  /* As the top bar's: --shell-bar in globals.css. */
+  min-height: var(--shell-bar, 59px);
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--canvas) 88%, transparent);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  font-size: 14px;
+  line-height: 1.45;
+}
+/* The iPhone app draws under the status bar: the header sticks below it. */
+:global([data-mobile-app]) .mtop {
+  top: env(safe-area-inset-top);
+}
+
+.tabbar {
+  display: none;
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  height: var(--shell-bottom);
+  align-items: flex-start;
+  justify-content: space-around;
+  padding: 6px max(6px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+  border-top: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--surface-1) 92%, transparent);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+.tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 58px;
+  padding: 4px 6px;
+  border: 0;
+  background: none;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 15px;
+  text-decoration: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.tabIcon {
+  width: 46px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 99px;
+  transition: background-color .2s, transform .15s;
+}
+.tab:active .tabIcon {
+  transform: scale(.92);
+}
+.tab.tabOn {
+  color: var(--violet-ink);
+  font-weight: 600;
+}
+.tabOn .tabIcon {
+  background: var(--violet-soft);
+}
+
+/* ---------- 1100px and below: the dock is an overlay ---------- */
+@media (max-width: 1100px) {
+  .dock,
+  .dockClosed .dock {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 72px;
+    height: auto;
+    /* Back from flex-start: browsers now align a fixed box with align-self
+       too, and flex-start shrinks it to its content, so a menu taller than
+       the screen ran off the bottom with nothing to scroll. */
+    align-self: stretch;
+    z-index: 45;
+    margin-left: 0;
+    opacity: 1;
+    visibility: hidden;
+    transform: translateX(calc(-100% - 72px));
+    box-shadow: 30px 0 60px -24px rgba(0, 0, 0, .55);
+    transition: transform .38s cubic-bezier(.2, .8, .2, 1), visibility 0s .38s;
+  }
+  .drawerOpen .dock {
+    transform: none;
+    visibility: visible;
+    transition: transform .38s cubic-bezier(.2, .8, .2, 1), visibility 0s;
+  }
+  .rail {
+    z-index: 46;
+  }
+  .topbar .panelOpen {
+    display: grid;
+  }
+  .dock .dockClose {
+    display: flex;
+  }
+  .scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 44;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: rgba(13, 10, 23, .45);
+    opacity: 0;
+    pointer-events: none;
+    cursor: default;
+    transition: opacity .3s;
+  }
+  .drawerOpen .scrim {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+/* ---------- Phones: header, tab bar, the dock as a drawer ---------- */
+@media (max-width: 767px) {
+  .rail,
+  .topbar {
+    display: none;
+  }
+  .mtop,
+  .tabbar {
+    display: flex;
+  }
+  .dock,
+  .dockClosed .dock {
+    left: 0;
+    width: min(316px, 88vw);
+    z-index: 50;
+  }
+  /* Below the clock in the iPhone app (the class mobile-drawer has the
+     same rule in globals.css). */
+  :global([data-mobile-app]) .dock {
+    top: env(safe-area-inset-top);
+  }
+  .scrim {
+    z-index: 49;
+  }
+  .banners {
+    padding: 0 2px;
+  }
+  .main {
+    padding: 18px 16px 26px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock,
+  .dockClosed .dock,
+  .drawerOpen .dock,
+  .scrim,
+  .rail .railBtn,
+  .rail .railSeal,
+  .rail .railPlus svg,
+  .railBtn[data-tip]::after,
+  .tabIcon {
+    transition-duration: .001ms !important;
+  }
+}

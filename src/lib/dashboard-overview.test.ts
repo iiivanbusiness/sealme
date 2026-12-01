@@ -10,8 +10,10 @@ const { prisma, view, flags, after, sync, dashboardData } = vi.hoisted(() => ({
   dashboardData: vi.fn(),
   prisma: {
     $queryRaw: vi.fn(),
-    phoneCall: { count: vi.fn() },
+    phoneCall: { count: vi.fn(), groupBy: vi.fn() },
     contract: { count: vi.fn(), findMany: vi.fn() },
+    deal: { groupBy: vi.fn(), findMany: vi.fn() },
+    user: { findMany: vi.fn() },
     calendarEvent: { findMany: vi.fn() },
     task: { findMany: vi.fn(), groupBy: vi.fn() },
     lead: { findMany: vi.fn() },
@@ -21,7 +23,7 @@ vi.mock("@/lib/db", () => ({ prisma }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
 vi.mock("next/server", () => ({ after }));
 vi.mock("@/lib/google-calendar", () => ({ syncCalendarIfDue: sync }));
-vi.mock("@/lib/dashboard-data", () => ({ dashboardData }));
+vi.mock("@/lib/dashboard-data", async (importOriginal) => ({ ...(await importOriginal<typeof import("./dashboard-data")>()), dashboardData }));
 vi.mock("@/lib/deal-visibility", () => ({
   dealVisibilityFilter: async () => (view.canViewAll ? { where: {}, canViewAll: true, userId: "u1" } : { where: { OR: [{ ownerId: "u1" }, { ownerId: null }] }, canViewAll: false, userId: "u1" }),
 }));
@@ -33,6 +35,7 @@ vi.mock("@/lib/error-report", () => ({ reportError: async () => {} }));
 vi.mock("@/lib/cold-call", () => ({ NEW_LEAD_NAME: "New lead from a call", PLACEHOLDER_CLIENT: "New client" }));
 
 import {
+  averageCall,
   calendarGrid,
   calendarItems,
   calendarMonthOf,
@@ -44,12 +47,16 @@ import {
   delta,
   percentOf,
   pointsDelta,
+  paperCard,
   rankNextSteps,
+  repStack,
   shiftDay,
   todoTitle,
   type CalendarEventRow,
+  type PaperDeal,
   type SalesCallRow,
 } from "./dashboard-overview";
+import { avatarOf } from "./avatar";
 import { planDay, type TodoTask } from "./todo";
 import type { NeedsYouData } from "./dashboard-data";
 import type { MeetingPerson } from "./meeting-person";
@@ -111,14 +118,59 @@ describe("How a number moved", () => {
     expect(pointsDelta(40, null)).toBeNull();
   });
 
-  it("counts calls per day, a call stamped ahead on the last day", () => {
+  it("counts calls and minutes per day, a call stamped ahead on the last day", () => {
     const days = ["2026-11-12", "2026-11-13", "2026-11-14"];
-    const points = chartPoints(new Map([["2026-11-13", 2], ["2026-11-14", 1], ["2026-11-15", 4], ["2026-11-01", 1]]), days);
+    const points = chartPoints(
+      new Map([
+        ["2026-11-13", { calls: 2, minutes: 31 }],
+        ["2026-11-14", { calls: 1, minutes: 0 }],
+        ["2026-11-15", { calls: 4, minutes: 12 }],
+        ["2026-11-01", { calls: 1, minutes: 3 }],
+      ]),
+      days,
+    );
     expect(points).toEqual([
-      { day: "2026-11-12", label: "Nov 12", calls: 1 },
-      { day: "2026-11-13", label: "Nov 13", calls: 2 },
-      { day: "2026-11-14", label: "Nov 14", calls: 5 },
+      { day: "2026-11-12", label: "Nov 12", calls: 1, minutes: 3 },
+      { day: "2026-11-13", label: "Nov 13", calls: 2, minutes: 31 },
+      { day: "2026-11-14", label: "Nov 14", calls: 5, minutes: 12 },
     ]);
+  });
+
+  it("says the average call in whole minutes, over the calls that had any", () => {
+    expect(averageCall(55, 4)).toBe("14 min");
+    expect(averageCall(16, 1)).toBe("16 min");
+    expect(averageCall(3, 2)).toBe("2 min");
+    expect(averageCall(0, 0)).toBeNull();
+    // Only outcomes logged by another dialer: no minutes to average.
+    expect(averageCall(0, 3)).toBeNull();
+  });
+
+  it("stacks the people behind a number, most first, three and then how many more", () => {
+    const names = new Map([
+      ["u1", "Ana Diaz"],
+      ["u2", "Bo Reyes"],
+      ["u3", "Cy Moss"],
+      ["u4", "Dee Park"],
+    ]);
+    const stack = repStack(
+      new Map([
+        ["u3", [1]],
+        ["u2", [4]],
+        ["u1", [1]],
+        ["u4", [1]],
+        // Someone the workspace doesn't know, and someone with nothing.
+        ["gone", [9]],
+      ]),
+      names,
+    );
+    // A tie goes by name.
+    expect(stack.shown.map((r) => r.id)).toEqual(["u2", "u1", "u3"]);
+    expect(stack.more).toBe(1);
+    expect(stack.shown[0]).toEqual({ id: "u2", name: "Bo Reyes", ...avatarOf("Bo Reyes", "u2") });
+    expect(stack.shown[0].initials).toBe("BR");
+    // The second score breaks a tie on the first (value, then contracts).
+    expect(repStack(new Map([["u1", [0, 2]], ["u2", [500, 1]], ["u3", [0, 1]], ["u4", [0, 0]]]), names).shown.map((r) => r.id)).toEqual(["u2", "u1", "u3"]);
+    expect(repStack(new Map(), names)).toEqual({ shown: [], more: 0 });
   });
 
   it("adds the value up day by day in one currency, ending on the card's total", () => {
@@ -259,19 +311,19 @@ describe("Next steps", () => {
     const queue = ["A1", "A2", "A3"].map((name, i) => task({ id: `q${i}`, type: "cold_call", leadName: name, createdAt: new Date(Date.UTC(2026, 10, 1, i)) }));
     const plan = planDay({ open: [late1, late2, ken, lia, ...queue], now: NOW, today: TODAY, tz: TZ });
     const needs: NeedsYouData = {
-      approvals: [{ dealId: "d1", name: "Acme", service: "Bookkeeping" }],
+      approvals: [{ dealId: "d1", leadId: "L-acme", name: "Acme", service: "Bookkeeping", dueAt: null }],
       callsToCheck: 2,
       toSend: {
         rows: [
-          { dealId: "d2", name: "Bo", service: "Payroll", label: "Ready to send", chip: "chip-active", href: "/deals/d2", cta: "Review and send" },
-          { dealId: "d3", name: "Cy", service: "Audit", label: "Missing info", chip: "chip-warn", href: "/deals/d3#missing", cta: "Fill in details" },
+          { dealId: "d2", leadId: "L-bo", name: "Bo", service: "Payroll", label: "Ready to send", chip: "chip-active", href: "/deals/d2", cta: "Review and send" },
+          { dealId: "d3", leadId: null, name: "Cy", service: "Audit", label: "Missing info", chip: "chip-warn", href: "/deals/d3#missing", cta: "Fill in details" },
         ],
         more: 2,
       },
-      reminders: { rows: [{ dealId: "d4", contractId: "k4", name: "Di", quietDays: 6, opened: true, to: "di@x.test" }], more: 1 },
+      reminders: { rows: [{ dealId: "d4", contractId: "k4", leadId: "L-di", name: "Di", quietDays: 6, opened: true, to: "di@x.test" }], more: 1 },
       unnamed: { count: 2, leads: 1, href: "/leads/L9?edit=1" },
     };
-    const { rows, total } = rankNextSteps({ needs, plan, today: TODAY, lateCount: 5, queueCount: 3, meId: "u1", phoneNotice: false, setup });
+    const { rows, total, counts } = rankNextSteps({ needs, plan, today: TODAY, tz: TZ, lateCount: 5, queueCount: 3, meId: "u1", phoneNotice: false, setup });
 
     expect(rows.map((r) => [r.key, r.tone])).toEqual([
       ["approve-d1", "urgent"],
@@ -312,6 +364,70 @@ describe("Next steps", () => {
     expect(by("unnamed")).toMatchObject({ title: "Name 2 calls", href: "/leads/L9?edit=1" });
     expect(by("setup-crm")).toMatchObject({ title: "Connect your CRM", detail: "Call notes go to your CRM.", href: "/settings#crm" });
     expect(rows.filter((r) => r.remind)).toHaveLength(1);
+
+    // Which tab each row also shows under, its icon and its button.
+    expect(rows.map((r) => [r.key, r.group, r.icon, r.action])).toEqual([
+      ["approve-d1", "papers", "shield", "Review"],
+      ["late-late1", "late", "todo", "Open"],
+      ["late-late2", "late", "todo", "Open"],
+      ["check-calls", "calls", "wave", "Check"],
+      ["todo-ken", null, "phone", "Open"],
+      ["todo-lia", null, "todo", "Open"],
+      ["queue", null, "phone", "Start"],
+      ["send-d2", "papers", "doc", "Review and send"],
+      ["send-d3", "papers", "doc", "Fill in details"],
+      ["remind-d4", "papers", "send", "Remind"],
+      ["unnamed", "calls", "wave", "Name"],
+      ["setup-phone", null, "gear", "Add number"],
+      ["setup-crm", null, "gear", "Connect"],
+    ]);
+    // Only to-dos can be ticked off: never an approval (it can send the
+    // contract), a reminder (an email) or a row that needs a choice.
+    expect(rows.filter((r) => r.taskId).map((r) => [r.key, r.taskId])).toEqual([
+      ["late-late1", "late1"],
+      ["late-late2", "late2"],
+      ["todo-ken", "ken"],
+      ["todo-lia", "lia"],
+    ]);
+    // Who each row is about, with the same colour for the same lead.
+    expect(by("approve-d1").lead).toEqual({ name: "Acme", ...avatarOf("Acme", "L-acme"), href: "/leads/L-acme" });
+    expect(by("late-late1").lead).toEqual({ name: "Jane Doe", ...avatarOf("Jane Doe", "L-late1"), href: "/leads/L-late1" });
+    expect(by("send-d2").lead).toMatchObject({ name: "Bo", initials: "B", href: "/leads/L-bo" });
+    // No lead behind it: the name still shows, with nowhere to go.
+    expect(by("send-d3").lead).toEqual({ name: "Cy", ...avatarOf("Cy", "Cy"), href: null });
+    expect(by("remind-d4").lead).toMatchObject({ name: "Di", href: "/leads/L-di" });
+    for (const key of ["late-late2", "check-calls", "queue", "unnamed", "setup-crm"]) expect([key, by(key).lead]).toEqual([key, null]);
+    // When it's due: late ones on their day, today's at their time.
+    expect(by("late-late1").due).toEqual({ label: "Nov 10", tone: "urgent" });
+    expect(by("todo-ken").due).toEqual({ label: "15:00", tone: "due" });
+    expect(by("todo-lia").due).toEqual({ label: "Today", tone: "due" });
+    expect(by("queue").due).toEqual({ label: "Today", tone: "due" });
+    for (const key of ["approve-d1", "check-calls", "send-d2", "remind-d4", "unnamed", "setup-crm"]) expect([key, by(key).due]).toEqual([key, null]);
+    // Per tab: every late to-do, every document waiting (the ones past the lists too), the call rows.
+    expect(counts).toEqual({ late: 5, papers: 1 + 2 + 2 + 1 + 1, calls: 2 });
+  });
+
+  it("dates an approval by the deadline set on it, on the viewer's clock", () => {
+    const plan = planDay({ open: [], now: NOW, today: TODAY, tz: TZ });
+    const approval = (dealId: string, dueAt: Date | null) => ({ dealId, leadId: null, name: dealId, service: "", dueAt });
+    const needs: NeedsYouData = {
+      ...noNeeds(),
+      approvals: [
+        // 21:00 on Nov 13 in New York: yesterday here, though already Nov 14 in UTC.
+        approval("late", new Date("2026-11-14T02:00:00Z")),
+        approval("today", new Date("2026-11-15T04:00:00Z")),
+        approval("later", new Date("2026-11-20T15:00:00Z")),
+        approval("none", null),
+      ],
+    };
+    const { rows, counts } = rankNextSteps({ needs, plan, today: TODAY, tz: TZ, lateCount: 0, queueCount: 0, meId: "u1", phoneNotice: false, setup: [] });
+    expect(rows.map((r) => [r.key, r.due])).toEqual([
+      ["approve-late", { label: "Nov 13", tone: "urgent" }],
+      ["approve-today", { label: "Today", tone: "due" }],
+      ["approve-later", { label: "Nov 20", tone: "quiet" }],
+      ["approve-none", null],
+    ]);
+    expect(counts).toEqual({ late: 0, papers: 4, calls: 0 });
   });
 
   it("puts the queue first when its top is the next thing, counting all of today's cold calls", () => {
@@ -320,7 +436,7 @@ describe("Next steps", () => {
     const plan = planDay({ open: [...queue, later], now: NOW, today: TODAY, tz: TZ });
     expect(plan.next?.id).toBe("q0");
     // 40 more in the queue than were read.
-    const { rows, total } = rankNextSteps({ needs: noNeeds(), plan, today: TODAY, lateCount: 0, queueCount: 42, meId: "u1", phoneNotice: true, setup: [] });
+    const { rows, total } = rankNextSteps({ needs: noNeeds(), plan, today: TODAY, tz: TZ, lateCount: 0, queueCount: 42, meId: "u1", phoneNotice: true, setup: [] });
     expect(rows.map((r) => r.key)).toEqual(["queue", "todo-later", "phone"]);
     expect(rows[0]).toMatchObject({ title: "42 calls in your queue", detail: "Next: A1, A2" });
     expect(rows[2]).toMatchObject({ title: "Add your phone number", tone: "setup", href: "/settings#phone" });
@@ -330,8 +446,8 @@ describe("Next steps", () => {
   it("says one call and one day in the singular", () => {
     const one = task({ id: "one", type: "cold_call", leadName: "Solo" });
     const plan = planDay({ open: [one], now: NOW, today: TODAY, tz: TZ });
-    const needs = { ...noNeeds(), callsToCheck: 1, unnamed: { count: 1, leads: 1, href: "/leads/x?edit=1" }, reminders: { rows: [{ dealId: "d", contractId: "k", name: "Di", quietDays: 1, opened: false, to: null }], more: 0 } };
-    const { rows } = rankNextSteps({ needs, plan, today: TODAY, lateCount: 0, queueCount: 1, meId: "u1", phoneNotice: false, setup: [] });
+    const needs = { ...noNeeds(), callsToCheck: 1, unnamed: { count: 1, leads: 1, href: "/leads/x?edit=1" }, reminders: { rows: [{ dealId: "d", contractId: "k", leadId: null, name: "Di", quietDays: 1, opened: false, to: null }], more: 0 } };
+    const { rows } = rankNextSteps({ needs, plan, today: TODAY, tz: TZ, lateCount: 0, queueCount: 1, meId: "u1", phoneNotice: false, setup: [] });
     expect(rows.map((r) => r.title)).toEqual(["Check 1 call", "1 call in your queue", "Remind Di about the proposal", "Name 1 call"]);
     expect(rows[2].detail).toBe("Quiet for 1 day · Not opened");
     expect(rows[3].detail).toBe("SealMe didn't hear who it was with");
@@ -340,7 +456,7 @@ describe("Next steps", () => {
   it("hands over at most 50 rows and counts the rest", () => {
     const late = Array.from({ length: 60 }, (_, i) => task({ id: `l${i}`, day: shiftDay("2026-09-01", i) }));
     const plan = planDay({ open: late, now: NOW, today: TODAY, tz: TZ });
-    const { rows, total } = rankNextSteps({ needs: noNeeds(), plan, today: TODAY, lateCount: 300, queueCount: 0, meId: "u1", phoneNotice: false, setup: [] });
+    const { rows, total } = rankNextSteps({ needs: noNeeds(), plan, today: TODAY, tz: TZ, lateCount: 300, queueCount: 0, meId: "u1", phoneNotice: false, setup: [] });
     expect(rows).toHaveLength(50);
     expect(rows[0].key).toBe("late-l0");
     expect(rows[1].key).toBe("late-l1");
@@ -360,6 +476,186 @@ describe("Next steps", () => {
     expect(daySentence({ left: 1, late: 0, meetings: 1 })).toBe("1 to-do left today, 1 meeting today");
     expect(daySentence({ left: 0, late: 4, meetings: 0 })).toBe("Nothing left today, 4 late");
     expect(daySentence({ left: 0, late: 0, meetings: 0 })).toBe("Nothing left today");
+  });
+});
+
+// The paper strip's deals, as the Dashboard reads them (newest first).
+const paper = (o: Partial<PaperDeal> & { id: string }): PaperDeal => ({
+  kind: "contract",
+  service: "Bookkeeping",
+  feeDisplay: "",
+  status: "sent",
+  createdAt: new Date("2026-10-01T15:00:00Z"),
+  client: { name: "Client", company: "" },
+  lead: null,
+  template: null,
+  contract: null,
+  ...o,
+});
+const signedBy = (o: Partial<NonNullable<PaperDeal["contract"]>>): NonNullable<PaperDeal["contract"]> => ({
+  status: "sent",
+  sentAt: null,
+  signedAt: null,
+  viewedAt: null,
+  expiresAt: null,
+  signerName: null,
+  template: null,
+  signers: [],
+  ...o,
+});
+const papers: PaperDeal[] = [
+  paper({
+    id: "signed",
+    status: "signed",
+    feeDisplay: "$48,000",
+    client: { name: "Dana Lee", company: "Acme Corp" },
+    lead: { name: "Dana Lee", company: null },
+    template: { name: "Service agreement" },
+    contract: signedBy({
+      status: "signed",
+      sentAt: new Date("2026-11-10T15:00:00Z"),
+      viewedAt: new Date("2026-11-11T15:00:00Z"),
+      // 10:00 yesterday in New York.
+      signedAt: new Date("2026-11-13T15:00:00Z"),
+      expiresAt: new Date("2026-12-01T15:00:00Z"),
+      signerName: "Dana Lee",
+      template: { name: "Master Services Agreement" },
+      signers: [{ name: "Alex Morgan" }],
+    }),
+  }),
+  paper({
+    id: "opened",
+    kind: "proposal",
+    service: "Platform rollout",
+    feeDisplay: "$32,500",
+    client: { name: "Priya Shah", company: "" },
+    lead: { name: "Priya Shah", company: "Northwind Labs" },
+    // Opened at 9:00 this morning in New York.
+    contract: signedBy({ sentAt: new Date("2026-11-12T15:00:00Z"), viewedAt: new Date("2026-11-14T14:00:00Z"), template: { name: "Platform rollout proposal" } }),
+  }),
+  paper({
+    id: "out",
+    service: "Order form, 40 seats",
+    feeDisplay: "$61,200",
+    client: { name: "Ana Silva", company: "Brightline Health" },
+    contract: signedBy({ sentAt: new Date("2026-11-10T15:00:00Z"), expiresAt: new Date("2026-12-12T17:00:00Z") }),
+  }),
+  paper({
+    id: "drafting",
+    status: "processing",
+    service: "",
+    client: { name: "Joe Park", company: " " },
+    lead: { name: "New lead from a call", company: null },
+    template: { name: "Mutual NDA" },
+    // 11:00 this morning in New York.
+    createdAt: new Date("2026-11-14T16:00:00Z"),
+  }),
+  paper({
+    id: "partly",
+    service: "Retainer",
+    feeDisplay: "  ",
+    client: { name: "Lena Ortiz", company: "" },
+    lead: { name: "Lena Ortiz", company: "Fernway Studio" },
+    contract: signedBy({
+      status: "partially_signed",
+      sentAt: new Date("2025-12-20T15:00:00Z"),
+      signedAt: new Date("2026-11-12T15:00:00Z"),
+      viewedAt: new Date("2025-12-21T15:00:00Z"),
+      // Run out, but a partly signed contract stays open for our side.
+      expiresAt: new Date("2026-11-01T15:00:00Z"),
+      signerName: "Lena Ortiz",
+    }),
+  }),
+];
+
+describe("The paper strip", () => {
+  it("draws each proposal and contract the way the paper shows it", () => {
+    const [signed, opened, out, drafting, partly] = papers.map((d) => paperCard(d, TZ, NOW));
+    expect(signed).toEqual({
+      id: "signed",
+      href: "/deals/signed",
+      kind: "Contract",
+      // The contract's own template first, then the deal's, then the service.
+      title: "Master Services Agreement",
+      client: "Acme Corp",
+      amount: "$48,000",
+      status: { label: "Signed", tone: "good" },
+      when: "Yesterday",
+      opened: true,
+      // Done: no more "valid until".
+      validUntil: null,
+      signers: { client: "Dana Lee", us: "Alex Morgan" },
+      sealed: true,
+      signHere: false,
+      draft: false,
+    });
+    expect(opened).toMatchObject({
+      kind: "Proposal",
+      title: "Platform rollout proposal",
+      // The lead's company before the client's empty one.
+      client: "Northwind Labs",
+      status: { label: "Viewed", tone: "new" },
+      when: "Today",
+      opened: true,
+      validUntil: null,
+      signers: { client: null, us: null },
+      sealed: false,
+      // A proposal is never signed.
+      signHere: false,
+      draft: false,
+    });
+    expect(out).toMatchObject({
+      title: "Order form, 40 seats",
+      client: "Brightline Health",
+      status: { label: "Sent", tone: "new" },
+      when: "Nov 10",
+      opened: false,
+      validUntil: "Valid until Dec 12",
+      signHere: true,
+      draft: false,
+    });
+    expect(drafting).toMatchObject({
+      title: "Mutual NDA",
+      // No company anywhere, and the lead has no name yet: the client's.
+      client: "Joe Park",
+      amount: null,
+      status: { label: "Being written", tone: "quiet" },
+      when: "Created today",
+      signers: { client: null, us: null },
+      sealed: false,
+      signHere: false,
+      draft: true,
+    });
+    expect(partly).toMatchObject({
+      title: "Retainer",
+      client: "Fernway Studio",
+      amount: null,
+      status: { label: "Partly signed", tone: "new" },
+      // Sent last year: the year says so.
+      when: "Sent Dec 20, 2025",
+      validUntil: null,
+      signers: { client: "Lena Ortiz", us: null },
+      // The client's line is signed: nothing left for them to sign.
+      signHere: false,
+      sealed: false,
+      draft: false,
+    });
+  });
+
+  it("maps every status to a tone and says when it got there", () => {
+    const at = (status: string, extra: Partial<NonNullable<PaperDeal["contract"]>> = {}, deal: Partial<PaperDeal> = {}) =>
+      paperCard(paper({ id: "x", ...deal, contract: signedBy({ status, sentAt: new Date("2026-11-03T15:00:00Z"), ...extra }) }), TZ, NOW);
+    expect(at("draft", {}, { status: "ready" })).toMatchObject({ status: { label: "Draft", tone: "quiet" }, when: "Created Oct 1", draft: true });
+    expect(at("draft", {}, { status: "missing_info" })).toMatchObject({ status: { label: "Needs details", tone: "due" }, draft: true });
+    expect(at("pending_approval", { sentAt: null }, { status: "pending_approval" })).toMatchObject({ status: { label: "Waiting for approval", tone: "due" }, when: "Created Oct 1", draft: false });
+    expect(at("changes_requested", { sentAt: null }, { status: "changes_requested" })).toMatchObject({ status: { label: "Changes requested", tone: "due" }, when: "Created Oct 1" });
+    expect(at("expired", { expiresAt: new Date("2026-11-08T15:00:00Z") })).toMatchObject({ status: { label: "Expired", tone: "urgent" }, when: "Nov 8", signHere: false, validUntil: null });
+    expect(at("not_signed")).toMatchObject({ status: { label: "Not signed", tone: "urgent" }, when: "Sent Nov 3", signHere: false });
+    expect(at("draft", {}, { status: "extraction_failed" })).toMatchObject({ status: { label: "Couldn't read the call", tone: "urgent" }, when: "Created Oct 1" });
+    // A link that ran out but the daily check hasn't marked yet: no "valid until" in the past, and nothing to sign.
+    expect(at("sent", { expiresAt: new Date("2026-11-14T12:00:00Z") })).toMatchObject({ validUntil: null, signHere: false });
+    // A name only once that side signed.
+    expect(at("sent", { signerName: "Dana Lee" }).signers).toEqual({ client: null, us: null });
   });
 });
 
@@ -383,11 +679,31 @@ describe("The Dashboard's read", () => {
     view.canViewAll = true;
     flags.phoneCalls = false;
     prisma.$queryRaw.mockResolvedValue([
-      { day: "2026-11-10", calls: 2 },
-      { day: TODAY, calls: 3 },
-      { day: "2026-11-15", calls: 1 },
+      { day: "2026-11-10", calls: 2, minutes: 30, timed: 2 },
+      { day: TODAY, calls: 3, minutes: 21, timed: 1 },
+      { day: "2026-11-15", calls: 1, minutes: 4, timed: 1 },
     ]);
     prisma.phoneCall.count.mockResolvedValue(4);
+    // Who made the window's calls: one logged by another dialer has no one.
+    prisma.phoneCall.groupBy.mockResolvedValue([
+      { userId: "u2", _count: { _all: 2 } },
+      { userId: "u1", _count: { _all: 1 } },
+      { userId: null, _count: { _all: 1 } },
+      { userId: "u4", _count: { _all: 1 } },
+      { userId: "u3", _count: { _all: 1 } },
+    ]);
+    prisma.deal.groupBy.mockResolvedValue([
+      { ownerId: null, _count: { _all: 2 } },
+      { ownerId: "u1", _count: { _all: 3 } },
+    ]);
+    // Dee left the team; her calls still count.
+    prisma.user.findMany.mockResolvedValue([
+      { id: "u1", name: "Ana Diaz" },
+      { id: "u2", name: "Bo Reyes" },
+      { id: "u3", name: "Cy Moss" },
+      { id: "u4", name: "Dee Park" },
+    ]);
+    prisma.deal.findMany.mockResolvedValue([]);
     prisma.contract.count.mockImplementation(async ({ where }) => {
       const prev = isPrev(where);
       if (where.viewedAt) return prev ? 2 : 6;
@@ -396,11 +712,11 @@ describe("The Dashboard's read", () => {
     });
     prisma.contract.findMany.mockImplementation(async ({ where }) =>
       isPrev(where)
-        ? [{ signedAt: new Date("2026-10-01T15:00:00Z"), deal: { feeDisplay: "$6,200" } }]
+        ? [{ signedAt: new Date("2026-10-01T15:00:00Z"), deal: { feeDisplay: "$6,200", ownerId: "u1" } }]
         : [
-            { signedAt: new Date("2026-11-12T15:00:00Z"), deal: { feeDisplay: "$10,000" } },
-            { signedAt: new Date("2026-11-13T15:00:00Z"), deal: { feeDisplay: "$2,400" } },
-            { signedAt: new Date("2026-11-13T16:00:00Z"), deal: { feeDisplay: "€2.000" } },
+            { signedAt: new Date("2026-11-12T15:00:00Z"), deal: { feeDisplay: "$10,000", ownerId: "u2" } },
+            { signedAt: new Date("2026-11-13T15:00:00Z"), deal: { feeDisplay: "$2,400", ownerId: "u1" } },
+            { signedAt: new Date("2026-11-13T16:00:00Z"), deal: { feeDisplay: "€2.000", ownerId: "u3" } },
           ],
     );
     prisma.calendarEvent.findMany.mockImplementation(async ({ where }) =>
@@ -454,6 +770,38 @@ describe("The Dashboard's read", () => {
     const signedWhere = prisma.contract.findMany.mock.calls[0][0].where;
     expect(signedWhere).toMatchObject({ status: "signed", deal: { kind: { not: "proposal" } } });
     expect(prisma.phoneCall.count.mock.calls[0][0].where).toMatchObject({ workspaceId: "w1", status: { in: ["processed", "skipped"] }, startedAt: { gte: PREV_START, lt: START } });
+
+    // The folder's foot: what it's compared with, and how many contracts make the value.
+    expect(o.metrics.map((m) => [m.key, m.foot])).toEqual([
+      ["calls", "vs 4 before"],
+      ["proposals", "vs 0 before"],
+      ["signed", "vs 1 before"],
+      ["value", "from 3 contracts"],
+    ]);
+  });
+
+  it("puts faces on each number: who brought it in the window, most first", async () => {
+    const o = await load();
+    const reps = Object.fromEntries(o.metrics.map((m) => [m.key, [m.reps.shown.map((r) => r.name), m.reps.more]]));
+    expect(reps).toEqual({
+      // Bo made two calls; Ana, Cy and Dee one each (a tie goes by name). The dialer's call has no face.
+      calls: [["Bo Reyes", "Ana Diaz", "Cy Moss"], 1],
+      // A proposal with no owner counts in the number, not in the stack.
+      proposals: [["Ana Diaz"], 0],
+      signed: [["Ana Diaz", "Bo Reyes", "Cy Moss"], 0],
+      // Most value in dollars first; Cy signed only in euros.
+      value: [["Bo Reyes", "Ana Diaz", "Cy Moss"], 0],
+    });
+    expect(o.metrics[0].reps.shown[0]).toEqual({ id: "u2", name: "Bo Reyes", ...avatarOf("Bo Reyes", "u2") });
+
+    // Calls in the window by who made them, proposals sent in it by owner (the
+    // same ones the card counts), and everyone's name, people who left too.
+    const calls = prisma.phoneCall.groupBy.mock.calls[0][0];
+    expect(calls).toMatchObject({ by: ["userId"], where: { workspaceId: "w1", status: { in: ["processed", "skipped"] }, startedAt: { gte: START } } });
+    const proposals = prisma.deal.groupBy.mock.calls[0][0];
+    expect(proposals).toMatchObject({ by: ["ownerId"], where: { workspaceId: "w1", trashedAt: null, source: { not: "import" }, kind: "proposal", contract: { is: { sentAt: { gte: START } } } } });
+    expect(prisma.user.findMany.mock.calls[0][0].where).toEqual({ workspaceId: "w1" });
+    expect(prisma.contract.findMany.mock.calls[0][0].select.deal.select).toEqual({ feeDisplay: true, ownerId: true });
   });
 
   it("counts calls per day in the database, on the viewer's clock", async () => {
@@ -463,20 +811,36 @@ describe("The Dashboard's read", () => {
     expect(text).toContain("GROUP BY 1");
     expect(text).not.toContain(`"userId"`);
     expect(values).toEqual([TZ, "w1", "processed", "skipped", START]);
+    // Minutes by the plan's rule, in the same query: only a written-up call
+    // with a transcript uses any, and the transcript's length is all that's read.
+    expect(text).toContain(`SUM(CASE WHEN pc."status" = 'processed' AND length(pc."transcript") > 0 THEN CASE`);
+    expect(text).toContain(`CEIL(pc."durationSec" / 60.0)`);
+    expect(text).toContain(`COUNT(*) FILTER (WHERE pc."status" = 'processed' AND length(pc."transcript") > 0)::int AS "timed"`);
+    expect(text).not.toContain(`pc."transcript" AS`);
 
     expect(o.chart.points).toHaveLength(30);
-    expect(o.chart.points[0]).toEqual({ day: "2026-10-16", label: "Oct 16", calls: 0 });
-    expect(o.chart.points[25]).toEqual({ day: "2026-11-10", label: "Nov 10", calls: 2 });
+    expect(o.chart.points[0]).toEqual({ day: "2026-10-16", label: "Oct 16", calls: 0, minutes: 0 });
+    expect(o.chart.points[25]).toEqual({ day: "2026-11-10", label: "Nov 10", calls: 2, minutes: 30 });
     // The call stamped tomorrow counts today.
-    expect(o.chart.points[29]).toEqual({ day: TODAY, label: "Nov 14", calls: 4 });
+    expect(o.chart.points[29]).toEqual({ day: TODAY, label: "Nov 14", calls: 4, minutes: 25 });
     expect(o.chart.total).toBe(6);
-    expect(o.chart.rates.map((r) => [r.label, r.value, r.delta])).toEqual([
+    expect(o.chart.minutesTotal).toBe(55);
+    // 55 minutes over the 4 calls that had any.
+    expect(o.chart.averageCall).toBe("14 min");
+    expect(o.chart.rates.map((r) => [r.label, r.value, r.delta, r.note])).toEqual([
       // 6 of the 9 sent opened (67%), 2 of 4 before (50%).
-      ["Opened", "67%", { label: "+17 pts", dir: "up" }],
+      ["Opened", "67%", { label: "+17 pts", dir: "up" }, null],
       // 3 signed of 4 contracts sent (75%), 1 of 4 before (25%).
-      ["Win rate", "75%", { label: "+50 pts", dir: "up" }],
+      ["Win rate", "75%", { label: "+50 pts", dir: "up" }, "3 of 4"],
     ]);
     expect(o.chart.rates.every((r) => r.hint.length > 0)).toBe(true);
+  });
+
+  it("says no win rate numbers when more were signed than went out in the window", async () => {
+    prisma.contract.count.mockImplementation(async ({ where }) => (where.deal.kind?.not === "proposal" && !isPrev(where) ? 2 : 1));
+    const o = await load();
+    // 3 signed, 2 sent: capped at 100%, and "3 of 2" would say otherwise.
+    expect(o.chart.rates[1]).toMatchObject({ value: "100%", note: null });
   });
 
   it("only counts a rep's own calls and deals", async () => {
@@ -488,6 +852,23 @@ describe("The Dashboard's read", () => {
     expect(prisma.phoneCall.count.mock.calls[0][0].where.userId).toBe("u1");
     expect(prisma.contract.count.mock.calls.every((c) => c[0].where.deal.ownerId === "u1")).toBe(true);
     expect(prisma.contract.findMany.mock.calls.every((c) => c[0].where.deal.ownerId === "u1")).toBe(true);
+    expect(prisma.deal.findMany.mock.calls.every((c) => c[0].where.ownerId === "u1")).toBe(true);
+  });
+
+  it("puts only the rep's own face on their numbers, without asking who else", async () => {
+    view.canViewAll = false;
+    prisma.contract.findMany.mockImplementation(async ({ where }) => (isPrev(where) ? [] : [{ signedAt: new Date("2026-11-12T15:00:00Z"), deal: { feeDisplay: "$900", ownerId: "u1" } }]));
+    const o = await load();
+    const ana = { id: "u1", name: "Ana Diaz", ...avatarOf("Ana Diaz", "u1") };
+    expect(o.metrics.map((m) => m.reps)).toEqual([
+      { shown: [ana], more: 0 },
+      { shown: [ana], more: 0 },
+      { shown: [ana], more: 0 },
+      { shown: [ana], more: 0 },
+    ]);
+    expect(prisma.phoneCall.groupBy).not.toHaveBeenCalled();
+    expect(prisma.deal.groupBy).not.toHaveBeenCalled();
+    expect(prisma.user.findMany).not.toHaveBeenCalled();
   });
 
   it("counts by UTC days rather than fail when Postgres doesn't know the zone", async () => {
@@ -501,19 +882,22 @@ describe("The Dashboard's read", () => {
   it("says nothing moved when there was nothing in either window", async () => {
     prisma.$queryRaw.mockResolvedValue([]);
     prisma.phoneCall.count.mockResolvedValue(0);
+    prisma.phoneCall.groupBy.mockResolvedValue([]);
+    prisma.deal.groupBy.mockResolvedValue([]);
     prisma.contract.count.mockResolvedValue(0);
     prisma.contract.findMany.mockResolvedValue([]);
     const o = await load();
-    expect(o.metrics.map((m) => [m.value, m.delta, m.sub])).toEqual([
-      ["0", null, null],
-      ["0", null, null],
-      ["0", null, null],
-      ["$0", null, null],
+    expect(o.metrics.map((m) => [m.value, m.delta, m.sub, m.foot, m.reps])).toEqual([
+      ["0", null, null, null, { shown: [], more: 0 }],
+      ["0", null, null, null, { shown: [], more: 0 }],
+      ["0", null, null, null, { shown: [], more: 0 }],
+      ["$0", null, null, null, { shown: [], more: 0 }],
     ]);
-    expect(o.chart.rates.map((r) => [r.value, r.delta])).toEqual([
-      ["-", null],
-      ["-", null],
+    expect(o.chart.rates.map((r) => [r.value, r.delta, r.note])).toEqual([
+      ["-", null, null],
+      ["-", null, null],
     ]);
+    expect(o.chart).toMatchObject({ total: 0, minutesTotal: 0, averageCall: null });
   });
 
   it("opens the calendar on this month with today's meetings, and asks Google for new ones", async () => {
@@ -573,8 +957,33 @@ describe("The Dashboard's read", () => {
     expect(o.nextSteps.rows.find((r) => r.key === "queue")?.title).toBe("7 calls in your queue");
     // 4 rows, and the other late to-do the groupBy counted.
     expect(o.nextSteps.total).toBe(5);
+    expect(o.nextSteps.counts).toEqual({ late: 2, papers: 0, calls: 1 });
+    expect(o.nextSteps.rows.map((r) => r.taskId)).toEqual(["late", null, "today", null]);
     // The to-dos left today: 1 follow-up, 7 cold calls, the Belgrade call. Meetings: the Demo (the Standup is over).
     expect(o.sentence).toBe("9 to-dos left today, 2 late, 1 meeting today");
+    expect(o.sentenceParts).toEqual({ meetings: 1, late: 2, left: 9 });
+  });
+
+  it("draws the last few proposals and contracts as paper, counted like the numbers", async () => {
+    prisma.deal.findMany.mockResolvedValue(papers);
+    const o = await load();
+    const args = prisma.deal.findMany.mock.calls[0][0];
+    expect(args.where).toEqual({ workspaceId: "w1", trashedAt: null, source: { not: "import" } });
+    expect(args).toMatchObject({ orderBy: { updatedAt: "desc" }, take: 5 });
+    // Only what the paper shows: never the snapshot or a transcript.
+    const keys = (sel: Record<string, unknown>): string[] =>
+      Object.entries(sel).flatMap(([k, v]) => [k, ...(v && typeof v === "object" && "select" in v ? keys((v as { select: Record<string, unknown> }).select) : [])]);
+    const read = keys(args.select);
+    for (const heavy of ["snapshot", "transcript", "liveTranscript", "lastExtractedTranscript", "summary", "signatureImage", "calls", "fields"]) expect([heavy, read.includes(heavy)]).toEqual([heavy, false]);
+    expect(o.papers.map((p) => p.id)).toEqual(["signed", "opened", "out", "drafting", "partly"]);
+    expect(o.papers[0]).toEqual(paperCard(papers[0], TZ, NOW));
+  });
+
+  it("keeps the paper strip off the iPhone app, where proposals and contracts stay on the computer", async () => {
+    prisma.deal.findMany.mockResolvedValue(papers);
+    const o = await load({ phone: true });
+    expect(o.papers).toEqual([]);
+    expect(prisma.deal.findMany).not.toHaveBeenCalled();
   });
 
   it("asks for the phone number unless the setup guide already does, and never sets up on the phone app", async () => {

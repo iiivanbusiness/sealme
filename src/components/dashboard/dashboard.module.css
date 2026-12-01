@@ -1,0 +1,64 @@
+/* The Dashboard page itself: the column, the hello, the blocks' headings
+   and the plan banner (the approved violet prototype). The page is the
+   query container the cards size themselves by, like the prototype's
+   content column. The queries are unnamed on purpose: a container name
+   is scoped to its own CSS module, so a name set here would not match a
+   query in another module. */
+
+.page {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 30px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  letter-spacing: normal;
+  color: var(--ink);
+}
+
+.hello { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px 24px; }
+.helloTitle { font-family: inherit; font-size: 30px; font-weight: 600; letter-spacing: -1px; line-height: 1.15; text-wrap: balance; color: var(--ink); }
+.helloSub { margin: 6px 0 0; font-size: 14.5px; color: var(--ink-muted); }
+.helloSub b { font-weight: 600; color: var(--ink); }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.actions > * { display: flex; flex-wrap: wrap; gap: 10px; }
+
+.block { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.blockHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+.blockTitle { display: inline-flex; align-items: center; gap: 8px; font-family: inherit; font-size: 16px; font-weight: 600; letter-spacing: -.2px; line-height: 1.3; color: var(--ink); }
+.blockMeta { font-size: 12.5px; color: var(--ink-muted); }
+
+.duo { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 18px; align-items: stretch; }
+
+/* This month's minutes, nearly or all used: one quiet line. */
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 14px;
+  padding: 12px 14px 12px 12px;
+  border: 1px solid color-mix(in srgb, var(--due) 22%, transparent);
+  border-radius: 16px;
+  background: var(--due-soft);
+  color: var(--ink);
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+.bannerText { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.bannerIcon { display: grid; flex: none; place-items: center; width: 30px; height: 30px; border-radius: 10px; background: color-mix(in srgb, var(--due) 16%, transparent); color: var(--due); }
+.bannerLink { flex: none; font-size: 13px; font-weight: 600; color: var(--due); text-decoration: none; }
+.bannerLink:hover { color: var(--due); text-decoration: underline; text-underline-offset: 3px; }
+
+@container (max-width: 1000px) {
+  .duo { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 767px) {
+  .page { gap: 24px; }
+  .helloTitle { font-size: 25px; letter-spacing: -.8px; }
+  .helloSub { font-size: 13.5px; }
+  .actions, .actions > * { width: 100%; }
+  .actions > * > * { flex: 1; }
+}

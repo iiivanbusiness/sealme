@@ -4,6 +4,7 @@ import { dealVisibilityFilter } from "@/lib/deal-visibility";
 import { inactiveCutoff, leadIsInactive, leadTabWhere } from "@/lib/lead-pipeline";
 import { NEW_LEAD_NAME, PLACEHOLDER_CLIENT } from "@/lib/cold-call";
 import { docStatus } from "@/lib/doc-status";
+import { leadAccess } from "@/lib/lead-visibility";
 import { currentUserWithRole } from "@/lib/permissions";
 import { REMIND_AFTER_DAYS, daysBetween, needsReminder, proposalRecipient, quietSince, reminderCutoff, stillWaiting, type WaitingDoc } from "@/lib/waiting";
 
@@ -39,9 +40,12 @@ export type WaitingRow = {
   owner: string | null; // only on the team's list
 };
 
-export type ReminderRow = { dealId: string; contractId: string; name: string; quietDays: number; opened: boolean; to: string | null };
-export type ToSendRow = { dealId: string; name: string; service: string; label: string; chip: string; href: string; cta: string };
-export type ApprovalRow = { dealId: string; name: string; service: string };
+// leadId: the lead the document is for, when there is one and the viewer
+// can open it (the Dashboard's link). dueAt: the deadline set on the
+// approval step, if any.
+export type ReminderRow = { dealId: string; contractId: string; leadId: string | null; name: string; quietDays: number; opened: boolean; to: string | null };
+export type ToSendRow = { dealId: string; leadId: string | null; name: string; service: string; label: string; chip: string; href: string; cta: string };
+export type ApprovalRow = { dealId: string; leadId: string | null; name: string; service: string; dueAt: Date | null };
 
 export type NeedsYouData = {
   reminders: { rows: ReminderRow[]; more: number };
@@ -58,7 +62,7 @@ export type WaitingData = { rows: WaitingRow[]; more: number; team: boolean };
 // Who a document is with, by name: the lead's name, else the client's,
 // skipping "New lead from a call" and "New client" when the other one has
 // a real name.
-function whoName(leadName: string | null | undefined, clientName: string): string {
+export function whoName(leadName: string | null | undefined, clientName: string): string {
   const real = (n: string | null | undefined) => Boolean(n && n !== NEW_LEAD_NAME && n !== PLACEHOLDER_CLIENT);
   return [leadName, clientName].find(real) ?? leadName ?? clientName;
 }
@@ -118,6 +122,7 @@ function loadSent(where: Prisma.ContractWhereInput) {
           derivedDeals: { where: ANSWERING_CONTRACT, select: { id: true }, take: 1 },
           lead: {
             select: {
+              id: true,
               name: true,
               email: true,
               isClient: true,
@@ -164,6 +169,28 @@ function waitingFrom(sent: SentContract[], now: Date) {
       return { c, doc, name: whoName(lead?.name, c.deal.client.name) };
     })
     .filter(({ doc }) => stillWaiting(doc, now));
+}
+
+// The leads among ids the viewer can open, by the rule /leads/[id] reads
+// a lead with (leadAccess), or null when they see every lead. A rep can
+// review a contract for someone else's lead, or keep a deal whose lead
+// moved to a teammate: that row's name then shows without a link, since
+// the lead page would be a 404. One read, and none for someone who sees
+// everything or when there's nothing to check.
+async function openableLeads(workspaceId: string, me: UserWithRole, canViewAll: boolean, ids: string[]): Promise<Set<string> | null> {
+  if (canViewAll) return null;
+  if (!ids.length) return new Set();
+  const { where } = await leadAccess(me);
+  // AND, not a spread: the access rule carries its own OR.
+  const rows = await prisma.lead.findMany({ where: { workspaceId, id: { in: ids }, AND: [where] }, select: { id: true } });
+  return new Set(rows.map((l) => l.id));
+}
+
+// A row's lead id when the viewer can open that lead (open null: they can
+// open every lead), else null.
+export function openLeadId(id: string | null | undefined, open: Set<string> | null): string | null {
+  if (!id) return null;
+  return !open || open.has(id) ? id : null;
 }
 
 // How many matched past the SENT_LOADED that were read: 0 when the window
@@ -227,7 +254,7 @@ export async function dashboardData(o: { workspaceId: string; me: UserWithRole; 
     docs
       ? prisma.deal.findMany({
           where: { workspaceId, trashedAt: null, kind: { not: "proposal" }, status: { in: ["ready", "missing_info", "changes_requested"] }, AND: [visibility, mine] },
-          select: { id: true, status: true, service: true, client: { select: { name: true } }, lead: { select: { name: true } }, contract: { select: { status: true, viewedAt: true } } },
+          select: { id: true, status: true, service: true, client: { select: { name: true } }, lead: { select: { id: true, name: true } }, contract: { select: { status: true, viewedAt: true } } },
           orderBy: { updatedAt: "desc" },
           take: 100,
         })
@@ -238,10 +265,11 @@ export async function dashboardData(o: { workspaceId: string; me: UserWithRole; 
           where: { status: "pending", assigneeId: me.id, contract: { status: "pending_approval", deal: { workspaceId, trashedAt: null } } },
           select: {
             id: true,
+            dueAt: true,
             contract: {
               select: {
                 reviewSteps: { where: { status: "pending" }, orderBy: { order: "asc" }, take: 1, select: { id: true } },
-                deal: { select: { id: true, service: true, client: { select: { name: true } }, lead: { select: { name: true } } } },
+                deal: { select: { id: true, service: true, client: { select: { name: true } }, lead: { select: { id: true, name: true } } } },
               },
             },
           },
@@ -269,7 +297,13 @@ export async function dashboardData(o: { workspaceId: string; me: UserWithRole; 
     .map((d) => ({ ...d, quietDays: daysBetween(quietSince(d.doc), now, tz) }))
     .sort((a, b) => b.quietDays - a.quietDays);
   const dueShown = due.slice(0, GROUP_SHOWN);
-  const [lastSends, waitingUnread, dueUnread] = await Promise.all([
+  const toSendShown = toSend.slice(0, GROUP_SHOWN);
+  const myApprovals = approvals.filter((s) => s.contract.reviewSteps[0]?.id === s.id).map((s) => ({ ...s.contract.deal, dueAt: s.dueAt }));
+  // The leads the rows below name, to link only the ones the viewer can open.
+  const rowLeadIds = [
+    ...new Set([...dueShown.map((d) => d.c.deal.lead?.id), ...toSendShown.map((d) => d.lead?.id), ...myApprovals.map((d) => d.lead?.id)].filter((id): id is string => Boolean(id))),
+  ];
+  const [lastSends, waitingUnread, dueUnread, openLeads] = await Promise.all([
     dueShown.length
       ? prisma.auditLog.findMany({
           where: { workspaceId, action: "proposal.sent", targetType: "Deal", targetId: { in: dueShown.map((d) => d.c.deal.id) } },
@@ -279,6 +313,7 @@ export async function dashboardData(o: { workspaceId: string; me: UserWithRole; 
       : Promise.resolve([]),
     unread(sent.length, sentWhere),
     unread(dueSent.length, dueWhere),
+    openableLeads(workspaceId, me, canViewAll, rowLeadIds),
   ]);
   const lastSendFor = (dealId: string) => lastSends.find((a) => a.targetId === dealId)?.metadata ?? null;
 
@@ -308,7 +343,6 @@ export async function dashboardData(o: { workspaceId: string; me: UserWithRole; 
       }
     : null;
 
-  const myApprovals = approvals.filter((s) => s.contract.reviewSteps[0]?.id === s.id).map((s) => s.contract.deal);
   const unnamedIds = unnamed.map((c) => c.leadId).filter((id): id is string => Boolean(id));
 
   return {
@@ -318,6 +352,7 @@ export async function dashboardData(o: { workspaceId: string; me: UserWithRole; 
         rows: dueShown.map(({ c, name, quietDays }) => ({
           dealId: c.deal.id,
           contractId: c.id,
+          leadId: openLeadId(c.deal.lead?.id, openLeads),
           name,
           quietDays,
           opened: Boolean(c.viewedAt),
@@ -326,11 +361,12 @@ export async function dashboardData(o: { workspaceId: string; me: UserWithRole; 
         more: Math.max(0, due.length + dueUnread - GROUP_SHOWN),
       },
       toSend: {
-        rows: toSend.slice(0, GROUP_SHOWN).map((d) => {
+        rows: toSendShown.map((d) => {
           const status = docStatus(d);
           const details = d.status === "missing_info" || !d.contract;
           return {
             dealId: d.id,
+            leadId: openLeadId(d.lead?.id, openLeads),
             name: whoName(d.lead?.name, d.client.name),
             service: d.service,
             label: d.status === "ready" ? "Ready to send" : status.label,
@@ -343,7 +379,7 @@ export async function dashboardData(o: { workspaceId: string; me: UserWithRole; 
         }),
         more: Math.max(0, toSend.length - GROUP_SHOWN),
       },
-      approvals: myApprovals.map((d) => ({ dealId: d.id, name: whoName(d.lead?.name, d.client.name), service: d.service })),
+      approvals: myApprovals.map((d) => ({ dealId: d.id, leadId: openLeadId(d.lead?.id, openLeads), name: whoName(d.lead?.name, d.client.name), service: d.service, dueAt: d.dueAt })),
       // One lead goes straight to its edit form; several to Leads, searched.
       unnamed: unnamedIds.length
         ? {

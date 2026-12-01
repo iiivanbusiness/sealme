@@ -11,11 +11,16 @@ import { dueOnDays, taskInZone, taskOnClock, TASK_TYPE_LABEL } from "@/lib/tasks
 import { clockIn, planDay, type DayPlan, type TodoTask } from "@/lib/todo";
 import { meetingPeople, startCallFor, type MeetingLead, type MeetingPerson } from "@/lib/meeting-person";
 import { CALL_MINUTES, minutesOf, sameName } from "@/lib/meetings-ahead";
-import { dashboardData, type NeedsYouData } from "@/lib/dashboard-data";
+import { dashboardData, whoName, type NeedsYouData } from "@/lib/dashboard-data";
 import { phoneCallsEnabled } from "@/lib/phone-calls";
 import { syncCalendarIfDue } from "@/lib/google-calendar";
 import { reportError } from "@/lib/error-report";
 import type { GetStartedStep } from "@/lib/get-started";
+import { PHONE_CALL_MINUTES } from "@/lib/plan-usage";
+import { avatarOf } from "@/lib/avatar";
+import { docStatus } from "@/lib/doc-status";
+import { docDate } from "@/lib/call-docs";
+import { dayLabel } from "@/lib/day-label";
 
 // The Dashboard in one read: four numbers for the last 30 days, calls per
 // day, a month of meetings, and the viewer's next steps, ranked. Everything
@@ -38,10 +43,26 @@ export type Metric = {
   sub: string | null; // e.g. "+ EUR 2K" when other currencies were signed too; null otherwise
   visual: MetricVisual;
   highlight: boolean; // true only for "value": drawn as the one inverted card
+  foot: string | null; // the folder's small line: "vs 33 before" (calls, proposals, signed), "from 7 contracts" (value); null when nothing fits
+  reps: { shown: MetricRep[]; more: number }; // who brought this window's number, most first, up to 3 shown; empty when none
 };
-export type ChartPoint = { day: string; label: string; calls: number }; // day = YYYY-MM-DD on the viewer's clock, label "Nov 14"
-export type ChartRate = { label: string; value: string; delta: { label: string; dir: "up" | "down" | "flat" } | null; hint: string };
-export type ActivityChart = { points: ChartPoint[]; total: number; rates: ChartRate[] }; // 30 points; rates = [Opened, Win rate]
+// A teammate in a metric's avatar stack. initials/color from avatarOf(name, id) in src/lib/avatar.ts.
+export type MetricRep = { id: string; name: string; initials: string; color: string };
+export type ChartPoint = { day: string; label: string; calls: number; minutes: number }; // day = YYYY-MM-DD on the viewer's clock, label "Nov 14"; minutes = processed call minutes that day (plan-usage rule)
+export type ChartRate = {
+  label: string;
+  value: string;
+  delta: { label: string; dir: "up" | "down" | "flat" } | null;
+  hint: string;
+  note: string | null; // small chip text when there's no delta to show, e.g. Win rate "7 of 17"; null otherwise
+};
+export type ActivityChart = {
+  points: ChartPoint[]; // 30 points
+  total: number; // calls in the window
+  minutesTotal: number; // minutes in the window
+  averageCall: string | null; // "16 min": minutes / calls that have minutes; null when none
+  rates: ChartRate[]; // exactly [Opened, Win rate]
+};
 export type CalendarItem = {
   key: string;
   time: string | null; // "14:00" on the viewer's clock, null for an untimed sales call
@@ -65,6 +86,10 @@ export type CalendarMonth = {
   selected: string; // the day opened first: today when it's in the grid, else the 1st of the month
 };
 export type NextStepTone = "urgent" | "due" | "normal" | "setup";
+// Which Next steps tab a row also shows under (every row shows under All):
+// late = late-*; papers = approve-*, send-*, remind-*; calls = check-calls, unnamed.
+export type NextStepGroup = "late" | "papers" | "calls";
+export type NextStepIcon = "todo" | "phone" | "shield" | "doc" | "send" | "wave" | "gear";
 export type NextStep = {
   key: string;
   tone: NextStepTone;
@@ -73,13 +98,42 @@ export type NextStep = {
   when: string | null; // a short tag on the right: "14:00", "Late", "Today"; null when nothing fits
   href: string;
   remind?: { dealId: string; contractId: string; to: string | null }; // proposal reminder rows: one-tap Send reminder
+  group: NextStepGroup | null; // null = only under All (today's to-dos, queue, setup, phone)
+  icon: NextStepIcon; // cold/sales call -> phone, follow-up/other to-do -> todo, approve -> shield, send -> doc, remind -> send, check-calls/unnamed -> wave, setup/phone -> gear
+  taskId: string | null; // set only on to-do rows (todo-*, late-*): the only rows that can be ticked and marked done
+  lead: { name: string; initials: string; color: string; href: string | null } | null; // who it's about; null for queue, check-calls, setup
+  due: { label: string; tone: "urgent" | "due" | "quiet" } | null; // late: "Nov 28" urgent; today: "14:00"/"Today" due; approvals with dueAt: "Dec 2" quiet; else null
+  action: string; // the row button: "Review", "Open", "Check", the send row's cta, "Remind", "Name", "Start", the setup step's cta
+};
+// The last few proposals and contracts, drawn as paper on the Dashboard.
+export type PaperCard = {
+  id: string; // deal id
+  href: string; // "/deals/<id>"
+  kind: "Proposal" | "Contract";
+  title: string; // contract template name, else deal template name, else the service
+  client: string; // lead or client company, else the person's name
+  amount: string | null; // Deal.feeDisplay, null when empty
+  status: { label: string; tone: "good" | "new" | "due" | "urgent" | "quiet" }; // from docStatus (src/lib/doc-status.ts)
+  when: string | null; // from docDate (src/lib/call-docs.ts), e.g. "Sent Nov 28"
+  opened: boolean; // the client opened it (Contract.viewedAt)
+  validUntil: string | null; // "Valid until Dec 12": only when Contract.expiresAt is set
+  signers: { client: string | null; us: string | null }; // names written on the signature lines once that side signed; null = blank line
+  sealed: boolean; // signed
+  signHere: boolean; // a sent contract (never a proposal) waiting on the client, while its link works
+  draft: boolean; // no contract yet, contract still a draft, or the deal is processing / missing_info / ready
 };
 export type DashboardOverview = {
   metrics: Metric[]; // always 4, in the order calls, proposals, signed, value
   chart: ActivityChart;
   calendar: CalendarMonth;
-  nextSteps: { rows: NextStep[]; total: number }; // rows ranked, capped at 50; total = all of them
+  papers: PaperCard[]; // up to 5, most recently updated first; same visibility as the numbers
+  nextSteps: {
+    rows: NextStep[]; // ranked, capped at 50
+    total: number; // all of them
+    counts: { late: number; papers: number; calls: number }; // per tab, real counts (late = todos.late; papers = approvals + to send + reminders incl. "more"; calls = rows in the calls group)
+  };
   sentence: string; // the viewer's day: "3 to-dos left today, 1 late, 2 meetings today" / "Nothing left today"
+  sentenceParts: { meetings: number; late: number; left: number }; // the same numbers, so the header can bold them
 };
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -101,6 +155,10 @@ const SALES_CALLS_LOADED = 300;
 const TODAY_LOADED = 1000;
 const LATE_LOADED = STEPS_SHOWN + 10;
 const SIGNED_LOADED = 5000;
+// The avatars on a number's card: this many, then "+N".
+const REPS_SHOWN = 3;
+// The proposals and contracts drawn as paper.
+const PAPERS_SHOWN = 5;
 
 const n = (v: number) => v.toLocaleString("en-US");
 const plural = (v: number, one: string, many: string) => `${n(v)} ${v === 1 ? one : many}`;
@@ -148,18 +206,31 @@ export function pointsDelta(cur: number | null, prev: number | null): ChartRate[
   return { label: "0 pts", dir: "flat" };
 }
 
-// Calls per day for the window's days. A call stamped a little ahead (a
-// clock off on the rep's computer) counts on the last day, like Analytics'
-// last bucket; one before the first day (see callsPerDay's fallback) on the
-// first.
-export function chartPoints(perDay: Map<string, number>, days: string[]): ChartPoint[] {
-  const points = days.map((day) => ({ day, label: shortDay(day), calls: 0 }));
+// What one day of calls adds up to: how many, their minutes (the plan's
+// rule, see plan-usage.ts), and how many had minutes at all (written-up
+// calls with a transcript), for the average call.
+export type DayCalls = { calls: number; minutes: number; timed: number };
+
+// Calls and minutes per day for the window's days. A call stamped a little
+// ahead (a clock off on the rep's computer) counts on the last day, like
+// Analytics' last bucket; one before the first day (see callsPerDay's
+// fallback) on the first.
+export function chartPoints(perDay: Map<string, Pick<DayCalls, "calls" | "minutes">>, days: string[]): ChartPoint[] {
+  const points = days.map((day) => ({ day, label: shortDay(day), calls: 0, minutes: 0 }));
   const at = new Map(days.map((day, i) => [day, i]));
-  for (const [day, calls] of perDay) {
+  for (const [day, d] of perDay) {
     const i = at.get(day) ?? (day < days[0] ? 0 : days.length - 1);
-    points[i].calls += calls;
+    points[i].calls += d.calls;
+    points[i].minutes += d.minutes;
   }
   return points;
+}
+
+// "16 min": the minutes over the calls that had any, rounded. Null when no
+// call had minutes (none written up yet, or only outcomes logged by another
+// dialer).
+export function averageCall(minutes: number, timed: number): string | null {
+  return timed > 0 && minutes > 0 ? `${n(Math.max(1, Math.round(minutes / timed)))} min` : null;
 }
 
 // The value signed in one currency, added up day by day over the window,
@@ -184,9 +255,15 @@ export function cumulativeValue(signed: { signedAt: Date | null; fee: string }[]
 // stored as UTC without a zone, hence the two AT TIME ZONEs. A zone the
 // browser knows and Postgres doesn't (their lists can differ by a release)
 // falls back to UTC days rather than taking the Dashboard down.
-async function callsPerDay(o: { workspaceId: string; userId: string | null; since: Date; tz: string }): Promise<Map<string, number>> {
-  const run = (tz: string) => prisma.$queryRaw<{ day: string; calls: number }[]>`
-    SELECT to_char((pc."startedAt" AT TIME ZONE 'UTC') AT TIME ZONE ${tz}, 'YYYY-MM-DD') AS "day", COUNT(*)::int AS "calls"
+// Minutes go by the plan's rule (minutesUsedThisMonth): only a written-up
+// call with a transcript uses any. They're counted on the day the call
+// started, so the chart's total can differ a little from the plan's meter,
+// which counts a call in the month it was written up.
+async function callsPerDay(o: { workspaceId: string; userId: string | null; since: Date; tz: string }): Promise<Map<string, DayCalls>> {
+  const run = (tz: string) => prisma.$queryRaw<{ day: string; calls: number; minutes: number; timed: number }[]>`
+    SELECT to_char((pc."startedAt" AT TIME ZONE 'UTC') AT TIME ZONE ${tz}, 'YYYY-MM-DD') AS "day", COUNT(*)::int AS "calls",
+           COALESCE(SUM(CASE WHEN pc."status" = 'processed' AND length(pc."transcript") > 0 THEN ${PHONE_CALL_MINUTES} ELSE 0 END), 0)::int AS "minutes",
+           COUNT(*) FILTER (WHERE pc."status" = 'processed' AND length(pc."transcript") > 0)::int AS "timed"
       FROM "PhoneCall" pc
      WHERE pc."workspaceId" = ${o.workspaceId}
        AND pc."status" IN (${Prisma.join(COUNTED_CALL_STATUSES)})
@@ -194,7 +271,7 @@ async function callsPerDay(o: { workspaceId: string; userId: string | null; sinc
        ${o.userId ? Prisma.sql`AND pc."userId" = ${o.userId}` : Prisma.empty}
      GROUP BY 1
   `;
-  let rows: { day: string; calls: number }[];
+  let rows: { day: string; calls: number; minutes?: number | null; timed?: number | null }[];
   try {
     rows = await run(o.tz);
   } catch (err) {
@@ -202,7 +279,48 @@ async function callsPerDay(o: { workspaceId: string; userId: string | null; sinc
     void reportError(err, "Dashboard calls per day", { workspaceId: o.workspaceId, tz: o.tz });
     rows = await run("UTC");
   }
-  return new Map(rows.map((r) => [r.day, Number(r.calls)]));
+  return new Map(rows.map((r) => [r.day, { calls: Number(r.calls), minutes: Number(r.minutes ?? 0), timed: Number(r.timed ?? 0) }]));
+}
+
+// What the numbers and the paper strip count: the workspace's deals, not
+// trashed, not imported (old contracts brought in from a spreadsheet), and
+// for whoever doesn't see every deal, only the ones they own.
+function dealScopeOf(workspaceId: string, meId: string, canViewAll: boolean): Prisma.DealWhereInput {
+  return { workspaceId, trashedAt: null, source: { not: "import" }, ...(canViewAll ? {} : { ownerId: meId }) };
+}
+
+// The people behind a number, most first, as the card's avatar stack: up to
+// REPS_SHOWN, then how many more. Each person's scores are compared in turn
+// (the Value card: value in its currency, then contracts), a tie by name.
+// No one (a call another dialer logged, a deal with no owner) adds to the
+// number but not to the stack.
+export function repStack(scores: Map<string, number[]>, names: Map<string, string>): Metric["reps"] {
+  const ranked = [...scores]
+    .filter(([id, score]) => names.has(id) && score.some((v) => v > 0))
+    .sort(([a, x], [b, y]) => {
+      for (let i = 0; i < Math.max(x.length, y.length); i++) if ((y[i] ?? 0) !== (x[i] ?? 0)) return (y[i] ?? 0) - (x[i] ?? 0);
+      return names.get(a)!.localeCompare(names.get(b)!);
+    });
+  return {
+    shown: ranked.slice(0, REPS_SHOWN).map(([id]) => {
+      const name = names.get(id)!;
+      return { id, name, ...avatarOf(name, id) };
+    }),
+    more: Math.max(0, ranked.length - REPS_SHOWN),
+  };
+}
+
+// One score per person from rows that each belong to someone (or no one).
+function tally<T>(rows: T[], idOf: (row: T) => string | null | undefined, score: (row: T) => number[]): Map<string, number[]> {
+  const out = new Map<string, number[]>();
+  for (const row of rows) {
+    const id = idOf(row);
+    if (!id) continue;
+    const add = score(row);
+    const sum = out.get(id) ?? [];
+    out.set(id, add.map((v, i) => v + (sum[i] ?? 0)));
+  }
+  return out;
 }
 
 // The four numbers and the chart. Scoped like Analytics: whoever sees every
@@ -220,16 +338,19 @@ async function loadNumbers(o: { workspaceId: string; me: UserWithRole; canViewAl
   const cur = { gte: start };
   const prev = { gte: prevStart, lt: start };
 
-  const dealScope: Prisma.DealWhereInput = { workspaceId, trashedAt: null, source: { not: "import" }, ...(canViewAll ? {} : { ownerId: me.id }) };
+  const dealScope = dealScopeOf(workspaceId, me.id, canViewAll);
   const proposals: Prisma.DealWhereInput = { ...dealScope, kind: "proposal" };
   const contracts: Prisma.DealWhereInput = { ...dealScope, kind: { not: "proposal" } };
   const callScope: Prisma.PhoneCallWhereInput = { workspaceId, ...(canViewAll ? {} : { userId: me.id }), status: { in: COUNTED_CALL_STATUSES } };
   // Signed means fully signed: signedAt alone is set as soon as the client
   // signs, while a countersignature can still be missing.
   const signedIn = (signedAt: { gte: Date; lt?: Date }) =>
-    prisma.contract.findMany({ where: { status: "signed", signedAt, deal: contracts }, select: { signedAt: true, deal: { select: { feeDisplay: true } } }, take: SIGNED_LOADED });
+    prisma.contract.findMany({ where: { status: "signed", signedAt, deal: contracts }, select: { signedAt: true, deal: { select: { feeDisplay: true, ownerId: true } } }, take: SIGNED_LOADED });
 
-  const [perDay, callsPrev, proposalsCur, proposalsPrev, contractsCur, contractsPrev, openedCur, openedPrev, signedCur, signedPrev] = await Promise.all([
+  // Who brought each number, for the cards' avatars. Only a team needs
+  // asking: everyone else sees just their own calls and deals, so the one
+  // face is theirs. Names include people who left, their calls still count.
+  const [perDay, callsPrev, proposalsCur, proposalsPrev, contractsCur, contractsPrev, openedCur, openedPrev, signedCur, signedPrev, callsBy, proposalsBy, people] = await Promise.all([
     callsPerDay({ workspaceId, userId: canViewAll ? null : me.id, since: start, tz }),
     prisma.phoneCall.count({ where: { ...callScope, startedAt: prev } }),
     // A proposal or contract counts once, on the last day it went out.
@@ -241,10 +362,16 @@ async function loadNumbers(o: { workspaceId: string; me: UserWithRole; canViewAl
     prisma.contract.count({ where: { sentAt: prev, viewedAt: { not: null }, deal: dealScope } }),
     signedIn(cur),
     signedIn(prev),
+    canViewAll ? prisma.phoneCall.groupBy({ by: ["userId"], where: { ...callScope, startedAt: cur }, _count: { _all: true } }) : null,
+    // The same proposals as the count above, by who owns them.
+    canViewAll ? prisma.deal.groupBy({ by: ["ownerId"], where: { ...proposals, contract: { is: { sentAt: cur } } }, _count: { _all: true } }) : null,
+    canViewAll ? prisma.user.findMany({ where: { workspaceId }, select: { id: true, name: true } }) : [{ id: me.id, name: me.name }],
   ]);
 
   const points = chartPoints(perDay, days);
   const calls = points.reduce((s, p) => s + p.calls, 0);
+  const minutesTotal = points.reduce((s, p) => s + p.minutes, 0);
+  const timed = [...perDay.values()].reduce((s, d) => s + d.timed, 0);
 
   // Value signed: the currency most fees are in (as on Analytics), the rest
   // said under it. Compared with the same currency before. With nothing
@@ -257,10 +384,56 @@ async function loadNumbers(o: { workspaceId: string; me: UserWithRole; canViewAl
   const valueBefore = prevGroups.find((g) => g.currency === currency)?.total ?? 0;
   const others = groups.filter((g) => g.currency !== currency);
 
+  // The avatars: calls by who made them, proposals and contracts by who
+  // owns the deal, the value by how much each signed in the card's currency
+  // (then how many contracts, for one signed only in another currency).
+  const names = new Map(people.map((u) => [u.id, u.name]));
+  const own = (count: number) => new Map(count > 0 ? [[me.id, [count]]] : []);
+  const feeCurrency = feeCurrencies(signed.map((s) => s.fee));
+  const reps = {
+    calls: repStack(callsBy ? tally(callsBy, (g) => g.userId, (g) => [g._count._all]) : own(calls), names),
+    proposals: repStack(proposalsBy ? tally(proposalsBy, (g) => g.ownerId, (g) => [g._count._all]) : own(proposalsCur), names),
+    signed: repStack(tally(signedCur, (c) => c.deal.ownerId, () => [1]), names),
+    value: repStack(tally(signedCur.map((c, i) => ({ c, i })), ({ c }) => c.deal.ownerId, ({ c, i }) => [feeCurrency[i] === currency ? parseFee(c.deal.feeDisplay) : 0, 1]), names),
+  };
+  // The card's foot: the number it's compared with, said plainly (nothing
+  // when both are nothing), and for the value how many contracts make it.
+  const before = (now: number, then: number) => (now === 0 && then === 0 ? null : `vs ${n(then)} before`);
+
   const metrics: Metric[] = [
-    { key: "calls", label: "Calls", value: n(calls), delta: delta(calls, callsPrev), sub: null, visual: { kind: "bars", values: points.slice(-BAR_DAYS).map((p) => p.calls) }, highlight: false },
-    { key: "proposals", label: "Proposals sent", value: n(proposalsCur), delta: delta(proposalsCur, proposalsPrev), sub: null, visual: { kind: "icon", icon: "proposal" }, highlight: false },
-    { key: "signed", label: "Contracts signed", value: n(signedCur.length), delta: delta(signedCur.length, signedPrev.length), sub: null, visual: { kind: "icon", icon: "signed" }, highlight: false },
+    {
+      key: "calls",
+      label: "Calls",
+      value: n(calls),
+      delta: delta(calls, callsPrev),
+      sub: null,
+      visual: { kind: "bars", values: points.slice(-BAR_DAYS).map((p) => p.calls) },
+      highlight: false,
+      foot: before(calls, callsPrev),
+      reps: reps.calls,
+    },
+    {
+      key: "proposals",
+      label: "Proposals sent",
+      value: n(proposalsCur),
+      delta: delta(proposalsCur, proposalsPrev),
+      sub: null,
+      visual: { kind: "icon", icon: "proposal" },
+      highlight: false,
+      foot: before(proposalsCur, proposalsPrev),
+      reps: reps.proposals,
+    },
+    {
+      key: "signed",
+      label: "Contracts signed",
+      value: n(signedCur.length),
+      delta: delta(signedCur.length, signedPrev.length),
+      sub: null,
+      visual: { kind: "icon", icon: "signed" },
+      highlight: false,
+      foot: before(signedCur.length, signedPrev.length),
+      reps: reps.signed,
+    },
     {
       key: "value",
       label: "Value signed",
@@ -269,21 +442,122 @@ async function loadNumbers(o: { workspaceId: string; me: UserWithRole; canViewAl
       sub: others.length ? `+ ${others.map((g) => formatMoney(g.total, g.currency, { short: true })).join(", ")}` : null,
       visual: { kind: "line", values: cumulativeValue(signed, currency, days, tz) },
       highlight: true,
+      foot: signedCur.length > 0 ? `from ${plural(signedCur.length, "contract", "contracts")}` : null,
+      reps: reps.value,
     },
   ];
 
   // Opened: of everything sent in the window, how much the client opened.
-  // Win rate: contracts signed in the window out of contracts sent in it.
+  // Win rate: contracts signed in the window out of contracts sent in it,
+  // with both numbers said beside it ("7 of 17") unless the rate was capped
+  // at 100% (more signed than went out in the window: the numbers would
+  // say something else than the rate).
   const opened = percentOf(openedCur, proposalsCur + contractsCur);
   const openedBefore = percentOf(openedPrev, proposalsPrev + contractsPrev);
   const won = percentOf(signedCur.length, contractsCur);
   const wonBefore = percentOf(signedPrev.length, contractsPrev);
   const rates: ChartRate[] = [
-    { label: "Opened", value: opened === null ? "-" : `${opened}%`, delta: pointsDelta(opened, openedBefore), hint: "Proposals and contracts sent in the last 30 days that the client opened." },
-    { label: "Win rate", value: won === null ? "-" : `${won}%`, delta: pointsDelta(won, wonBefore), hint: "Contracts signed in the last 30 days, out of the contracts sent in the same days." },
+    { label: "Opened", value: opened === null ? "-" : `${opened}%`, delta: pointsDelta(opened, openedBefore), hint: "Proposals and contracts sent in the last 30 days that the client opened.", note: null },
+    {
+      label: "Win rate",
+      value: won === null ? "-" : `${won}%`,
+      delta: pointsDelta(won, wonBefore),
+      hint: "Contracts signed in the last 30 days, out of the contracts sent in the same days.",
+      note: contractsCur > 0 && signedCur.length <= contractsCur ? `${n(signedCur.length)} of ${n(contractsCur)}` : null,
+    },
   ];
 
-  return { metrics, chart: { points, total: calls, rates } satisfies ActivityChart };
+  return { metrics, chart: { points, total: calls, minutesTotal, averageCall: averageCall(minutesTotal, timed), rates } satisfies ActivityChart };
+}
+
+// The paper strip: the last few proposals and contracts anyone touched,
+// counted the same as the numbers (dealScopeOf). Only what the cards show
+// is read: never the contract's snapshot or a transcript.
+const PAPER_SELECT = {
+  id: true,
+  kind: true,
+  service: true,
+  feeDisplay: true,
+  status: true,
+  createdAt: true,
+  client: { select: { name: true, company: true } },
+  lead: { select: { name: true, company: true } },
+  template: { select: { name: true } },
+  contract: {
+    select: {
+      status: true,
+      sentAt: true,
+      signedAt: true,
+      viewedAt: true,
+      expiresAt: true,
+      signerName: true,
+      template: { select: { name: true } },
+      // Our side's first signature, once it's in.
+      signers: { where: { status: "signed" }, orderBy: { order: "asc" }, take: 1, select: { name: true } },
+    },
+  },
+} satisfies Prisma.DealSelect;
+
+export type PaperDeal = Prisma.DealGetPayload<{ select: typeof PAPER_SELECT }>;
+
+function loadPapers(where: Prisma.DealWhereInput) {
+  return prisma.deal.findMany({ where, orderBy: { updatedAt: "desc" }, take: PAPERS_SHOWN, select: PAPER_SELECT });
+}
+
+const PAPER_TONE: Record<string, PaperCard["status"]["tone"]> = {
+  "chip-success": "good",
+  "chip-active": "new",
+  "chip-warn": "due",
+  "chip-danger": "urgent",
+  "chip-neutral": "quiet",
+};
+
+// When the paper got where it is, on the viewer's clock, from docDate. The
+// chip already names the moment for a signed, opened, sent or run-out one,
+// so the day says it alone ("Nov 29"); otherwise the day says what it is
+// ("Sent Nov 27" for one partly signed, "Created Nov 30" for a draft).
+// Today and yesterday by name.
+export function paperWhen(deal: Pick<PaperDeal, "status" | "createdAt" | "contract">, tz: string, now: Date): string {
+  const date = docDate(deal);
+  const day = dayInZone(date, tz);
+  const today = dayInZone(now, tz);
+  const named = day === today ? "today" : day === shiftDay(today, -1) ? "yesterday" : null;
+  const said = (verb: string | null) => (verb ? `${verb} ${named ?? dayLabel(date, tz, now)}` : named ? named[0].toUpperCase() + named.slice(1) : dayLabel(date, tz, now));
+  const c = deal.contract;
+  if (!c || deal.status === "processing" || deal.status === "extraction_failed") return said("Created");
+  if (["signed", "sent", "expired"].includes(c.status)) return said(null);
+  if (c.sentAt && date.getTime() === c.sentAt.getTime()) return said("Sent");
+  return said("Created");
+}
+
+// One proposal or contract as the strip draws it.
+export function paperCard(deal: PaperDeal, tz: string, now: Date): PaperCard {
+  const c = deal.contract;
+  const status = docStatus(deal);
+  const real = (v: string | null | undefined) => v?.trim() || null;
+  return {
+    id: deal.id,
+    href: `/deals/${deal.id}`,
+    kind: deal.kind === "proposal" ? "Proposal" : "Contract",
+    title: real(c?.template?.name) ?? real(deal.template?.name) ?? real(deal.service) ?? (deal.kind === "proposal" ? "Proposal" : "Contract"),
+    client: real(deal.lead?.company) ?? real(deal.client.company) ?? whoName(deal.lead?.name, deal.client.name),
+    amount: real(deal.feeDisplay),
+    status: { label: status.label, tone: PAPER_TONE[status.chip] ?? "quiet" },
+    when: paperWhen(deal, tz, now),
+    opened: Boolean(c?.viewedAt),
+    // Only while the link can still be signed: a partly signed contract
+    // stays open for our side past it, and a signed one is done.
+    validUntil: c?.status === "sent" && c.expiresAt && c.expiresAt.getTime() > now.getTime() ? `Valid until ${dayLabel(c.expiresAt, tz, now)}` : null,
+    signers: {
+      client: c?.signedAt ? real(c.signerName) : null,
+      us: real(c?.signers[0]?.name),
+    },
+    sealed: c?.status === "signed",
+    // Only while the client's line is still blank and the link still works:
+    // a partly signed contract has the client's name on that line already.
+    signHere: deal.kind !== "proposal" && c?.status === "sent" && (!c.expiresAt || c.expiresAt.getTime() > now.getTime()),
+    draft: !c || c.status === "draft" || ["processing", "missing_info", "ready"].includes(deal.status),
+  };
 }
 
 
@@ -484,6 +758,12 @@ function todoDetail(t: TodoTask, meId: string): string | null {
 // one line per person, without this to-do in it).
 const todoHref = (t: TodoTask) => (t.lead ? `/leads/${t.lead.id}` : "/today?todo=me#todo");
 
+// Who a row is about, with their avatar: a lead's colour stays the lead's
+// (seeded by its id), a document with no lead goes by its name.
+const leadOf = (name: string, leadId: string | null): NextStep["lead"] => ({ name, ...avatarOf(name, leadId ?? name), href: leadId ? `/leads/${leadId}` : null });
+const taskLead = (t: TodoTask) => (t.lead ? leadOf(t.lead.name, t.lead.id) : null);
+const taskIcon = (t: TodoTask): NextStepIcon => (t.type === "cold_call" || t.type === "sales_call" ? "phone" : "todo");
+
 // Everything waiting on the viewer, most pressing first: what holds up a
 // teammate or is already late, then today's work, then documents to move,
 // then setting up. Each source only when it applies.
@@ -492,32 +772,86 @@ const todoHref = (t: TodoTask) => (t.lead ? `/leads/${t.lead.id}` : "/today?todo
 //   queueCount  today's cold calls with no time, all of them, for the one
 //               queue row
 //   phoneNotice ask for the phone number (the setup steps don't already)
+//   tz          the viewer's zone, for the day an approval is due
+// Only to-do rows (todo-*, late-*) carry a taskId: they're the only ones
+// that can be ticked off. An approval can send the contract, a reminder
+// sends an email, and the others need a choice made on their own page.
 export function rankNextSteps(o: {
   needs: NeedsYouData;
   plan: DayPlan;
   today: string;
+  tz: string;
   lateCount: number;
   queueCount: number;
   meId: string;
   phoneNotice: boolean;
   setup: GetStartedStep[];
-}): { rows: NextStep[]; total: number } {
+}): DashboardOverview["nextSteps"] {
   const { needs, plan, today } = o;
   const steps: NextStep[] = [];
-  const todo = (t: TodoTask): NextStep => ({ key: `todo-${t.id}`, tone: "due", title: todoTitle(t), detail: todoDetail(t, o.meId), when: t.dueTime ?? "Today", href: todoHref(t) });
+  const none = { group: null, taskId: null, lead: null, due: null } as const;
+  const todo = (t: TodoTask): NextStep => ({
+    key: `todo-${t.id}`,
+    tone: "due",
+    title: todoTitle(t),
+    detail: todoDetail(t, o.meId),
+    when: t.dueTime ?? "Today",
+    href: todoHref(t),
+    group: null,
+    icon: taskIcon(t),
+    taskId: t.id,
+    lead: taskLead(t),
+    due: { label: t.dueTime ?? "Today", tone: "due" },
+    action: "Open",
+  });
+  // An approval's deadline, when one was set: late is urgent, today due.
+  const approvalDue = (at: Date | null): NextStep["due"] => {
+    if (!at) return null;
+    const day = dayInZone(at, o.tz);
+    return { label: day === today ? "Today" : shortDay(day), tone: day < today ? "urgent" : day === today ? "due" : "quiet" };
+  };
 
   // 1. A teammate is waiting on the viewer's approval.
-  for (const a of needs.approvals) steps.push({ key: `approve-${a.dealId}`, tone: "urgent", title: `Approve the contract for ${a.name}`, detail: a.service || null, when: null, href: `/deals/${a.dealId}` });
+  for (const a of needs.approvals)
+    steps.push({
+      key: `approve-${a.dealId}`,
+      tone: "urgent",
+      title: `Approve the contract for ${a.name}`,
+      detail: a.service || null,
+      when: null,
+      href: `/deals/${a.dealId}`,
+      group: "papers",
+      icon: "shield",
+      taskId: null,
+      lead: leadOf(a.name, a.leadId),
+      due: approvalDue(a.dueAt),
+      action: "Review",
+    });
 
   // 2. Late to-dos, oldest first (planDay may have picked the oldest as next).
   const late = plan.next && dayOf(plan.next.dueDate) < today ? [plan.next, ...plan.late] : plan.late;
   for (const t of late) {
-    const due = `Late, due ${shortDay(dayOf(t.dueDate))}${t.dueTime ? ` ${t.dueTime}` : ""}`;
-    steps.push({ key: `late-${t.id}`, tone: "urgent", title: todoTitle(t), detail: [due, todoDetail(t, o.meId)].filter(Boolean).join(" · "), when: "Late", href: todoHref(t) });
+    const dueDay = shortDay(dayOf(t.dueDate));
+    const due = `Late, due ${dueDay}${t.dueTime ? ` ${t.dueTime}` : ""}`;
+    steps.push({
+      key: `late-${t.id}`,
+      tone: "urgent",
+      title: todoTitle(t),
+      detail: [due, todoDetail(t, o.meId)].filter(Boolean).join(" · "),
+      when: "Late",
+      href: todoHref(t),
+      group: "late",
+      icon: taskIcon(t),
+      taskId: t.id,
+      lead: taskLead(t),
+      due: { label: dueDay, tone: "urgent" },
+      action: "Open",
+    });
   }
 
   // 3. Calls waiting to be told who they were with, or tried again.
-  if (needs.callsToCheck > 0) steps.push({ key: "check-calls", tone: "due", title: `Check ${plural(needs.callsToCheck, "call", "calls")}`, detail: "Pick who it was with, or try again", when: null, href: "/calls" });
+  if (needs.callsToCheck > 0)
+    steps.push({ key: "check-calls", tone: "due", title: `Check ${plural(needs.callsToCheck, "call", "calls")}`, detail: "Pick who it was with, or try again", when: null, href: "/calls", ...none, group: "calls", icon: "wave", action: "Check" });
 
   // 4. Today: the next thing, what's set for a time, the other to-dos, and
   // the cold calls as one queue row however many there are (first when the
@@ -528,7 +862,20 @@ export function rankNextSteps(o: {
   const queueLeft = Math.max(o.queueCount, queued.length);
   const names = queued.slice(0, 2).flatMap((t) => (t.lead ? [t.lead.name] : []));
   const queue: NextStep | null =
-    queueLeft > 0 ? { key: "queue", tone: "due", title: `${plural(queueLeft, "call", "calls")} in your queue`, detail: names.length ? `Next: ${names.join(", ")}` : null, when: "Today", href: "/today?todo=me&queue=1" } : null;
+    queueLeft > 0
+      ? {
+          key: "queue",
+          tone: "due",
+          title: `${plural(queueLeft, "call", "calls")} in your queue`,
+          detail: names.length ? `Next: ${names.join(", ")}` : null,
+          when: "Today",
+          href: "/today?todo=me&queue=1",
+          ...none,
+          icon: "phone",
+          due: { label: "Today", tone: "due" },
+          action: "Start",
+        }
+      : null;
   if (nextQueued && queue) steps.push(queue);
   else if (next) steps.push(todo(next));
   steps.push(...plan.scheduled.map(todo), ...plan.other.map(todo));
@@ -537,7 +884,19 @@ export function rankNextSteps(o: {
   // 5. Contracts to fill in or send.
   for (const d of needs.toSend.rows) {
     const fill = d.cta === "Fill in details";
-    steps.push({ key: `send-${d.dealId}`, tone: "normal", title: fill ? `Fill in the contract for ${d.name}` : `Send the contract to ${d.name}`, detail: [d.label, d.service].filter(Boolean).join(" · "), when: null, href: d.href });
+    steps.push({
+      key: `send-${d.dealId}`,
+      tone: "normal",
+      title: fill ? `Fill in the contract for ${d.name}` : `Send the contract to ${d.name}`,
+      detail: [d.label, d.service].filter(Boolean).join(" · "),
+      when: null,
+      href: d.href,
+      ...none,
+      group: "papers",
+      icon: "doc",
+      lead: leadOf(d.name, d.leadId),
+      action: d.cta,
+    });
   }
 
   // 6. Proposals with no answer for 5 days, quietest first.
@@ -550,24 +909,60 @@ export function rankNextSteps(o: {
       when: null,
       href: `/deals/${p.dealId}`,
       remind: { dealId: p.dealId, contractId: p.contractId, to: p.to },
+      ...none,
+      group: "papers",
+      icon: "send",
+      lead: leadOf(p.name, p.leadId),
+      action: "Remind",
     });
   }
 
-  // 7. Calls whose lead still has no name.
-  if (needs.unnamed) steps.push({ key: "unnamed", tone: "normal", title: `Name ${plural(needs.unnamed.count, "call", "calls")}`, detail: `SealMe didn't hear who ${needs.unnamed.count === 1 ? "it was" : "they were"} with`, when: null, href: needs.unnamed.href });
+  // 7. Calls whose lead still has no name (so no one to show yet).
+  if (needs.unnamed)
+    steps.push({
+      key: "unnamed",
+      tone: "normal",
+      title: `Name ${plural(needs.unnamed.count, "call", "calls")}`,
+      detail: `SealMe didn't hear who ${needs.unnamed.count === 1 ? "it was" : "they were"} with`,
+      when: null,
+      href: needs.unnamed.href,
+      ...none,
+      group: "calls",
+      icon: "wave",
+      action: "Name",
+    });
 
   // 8. The phone number, when calls go through SealMe.
-  if (o.phoneNotice) steps.push({ key: "phone", tone: "setup", title: "Add your phone number", detail: "One time, takes a minute. Then a tap on Call rings you and connects your client.", when: null, href: "/settings#phone" });
+  if (o.phoneNotice)
+    steps.push({
+      key: "phone",
+      tone: "setup",
+      title: "Add your phone number",
+      detail: "One time, takes a minute. Then a tap on Call rings you and connects your client.",
+      when: null,
+      href: "/settings#phone",
+      ...none,
+      icon: "gear",
+      action: "Add number",
+    });
 
   // 9. What's left of the setup guide. "Look at this" steps (seenDone) only
   // tick off in the browser, so they'd never leave this list; optional ones
   // aren't for every team.
-  for (const s of o.setup) if (!s.done && !s.optional && !s.seenDone) steps.push({ key: `setup-${s.id}`, tone: "setup", title: s.title, detail: s.hint || null, when: null, href: s.href });
+  for (const s of o.setup)
+    if (!s.done && !s.optional && !s.seenDone) steps.push({ key: `setup-${s.id}`, tone: "setup", title: s.title, detail: s.hint || null, when: null, href: s.href, ...none, icon: "gear", action: s.cta });
 
   // Counted past what was read: the late to-dos beyond the oldest few, and
-  // the proposals and contracts past what dashboardData lists.
+  // the proposals and contracts past what dashboardData lists. The tabs
+  // count the same way: every late to-do, every document waiting on the
+  // viewer, and the call rows.
   const unread = Math.max(0, o.lateCount - late.length) + needs.reminders.more + needs.toSend.more;
-  return { rows: steps.slice(0, STEPS_SHOWN), total: steps.length + unread };
+  const counts = {
+    late: Math.max(o.lateCount, late.length),
+    papers: needs.approvals.length + needs.toSend.rows.length + needs.toSend.more + needs.reminders.rows.length + needs.reminders.more,
+    calls: steps.filter((s) => s.group === "calls").length,
+  };
+  return { rows: steps.slice(0, STEPS_SHOWN), total: steps.length + unread, counts };
 }
 
 // The viewer's day in one sentence, the same words as the to-do list's.
@@ -640,7 +1035,7 @@ export async function dashboardOverview(o: {
   const todayInGrid = today >= grid[0].day && today < gridEnd;
   const [{ canViewAll }, access] = await Promise.all([dealVisibilityFilter(me), leadAccess(me)]);
 
-  const [numbers, items, todos, data] = await Promise.all([
+  const [numbers, items, todos, data, papers] = await Promise.all([
     loadNumbers({ workspaceId, me, canViewAll, tz, today }),
     loadCalendarItems({
       workspaceId,
@@ -654,19 +1049,25 @@ export async function dashboardOverview(o: {
     loadTodos({ workspaceId, meId: me.id, tz, now, today }),
     // Waiting on an answer isn't on the Dashboard any more (it's on /today).
     dashboardData({ workspaceId, me, tz, now, phone, waiting: false }),
+    // Proposals and contracts stay on the computer (see phone-app.ts): the
+    // iPhone app doesn't show the strip, so it isn't read there.
+    phone ? [] : loadPapers(dealScopeOf(workspaceId, me.id, canViewAll)),
   ]);
 
   // The setup guide stays on the computer, like contracts (see phone-app.ts).
   const setup = phone ? [] : o.setup;
   // The guide already asks for the phone number when it's one of its steps; once is enough.
   const phoneNotice = phoneCallsEnabled() && !me.phoneVerifiedAt && !setup.some((s) => s.id === "phone" && !s.done);
-  const nextSteps = rankNextSteps({ needs: data.needs, plan: todos.plan, today, lateCount: todos.late, queueCount: todos.queue, meId: me.id, phoneNotice, setup });
+  const nextSteps = rankNextSteps({ needs: data.needs, plan: todos.plan, today, tz, lateCount: todos.late, queueCount: todos.queue, meId: me.id, phoneNotice, setup });
+  const sentenceParts = { meetings: (items[today] ?? []).filter((i) => !i.over).length, late: todos.late, left: todos.left };
 
   return {
     metrics: numbers.metrics,
     chart: numbers.chart,
     calendar: calendarOf({ month, grid, today, items }),
+    papers: papers.map((d) => paperCard(d, tz, now)),
     nextSteps,
-    sentence: daySentence({ left: todos.left, late: todos.late, meetings: (items[today] ?? []).filter((i) => !i.over).length }),
+    sentence: daySentence(sentenceParts),
+    sentenceParts,
   };
 }

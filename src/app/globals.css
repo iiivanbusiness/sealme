@@ -133,6 +133,165 @@
   --tone-quiet: #636366;
 }
 
+/* ---------- Violet: the signed-in app (AppShell root carries .sm-app) ----------
+   Only the app itself: sign, proposal, portal and login pages keep .sm-theme
+   alone, so clients see the calm neutral paper they always have. The app's
+   own token names are remapped here (so every page inside the shell turns
+   violet at once), and the shell/Dashboard tokens are added alongside.
+   Every token set here is set again in the dark block below, because the
+   generic dark block above outranks this light one. */
+.sm-theme.sm-app {
+  --primary: #6a4cf5;
+  --on-primary: #ffffff;
+  --accent-blue: #5434e0;
+  --ink: #17142a;
+  --ink-muted: #6b6585;
+  --canvas: #f4f2fa;
+  --surface-1: #ffffff;
+  --surface-2: #efecf8;
+  --hairline: #e6e2f1;
+  --hairline-soft: #eeebf6;
+  --success: #127035;
+  --success-soft: #e3f5e9;
+  --warn: #a85a00;
+  --warn-soft: #fff1dc;
+  --shadow-card: 0 1px 2px rgba(23, 20, 42, .04), 0 2px 8px rgba(23, 20, 42, .04);
+  --shadow-pop: 0 2px 6px rgba(23, 20, 42, .06), 0 14px 34px -10px rgba(60, 40, 140, .2);
+  --overlay-hover: rgba(106, 76, 245, .06);
+  --surface-inverted: #1a1531;
+  --surface-inverted-2: #241d42;
+  --on-surface-inverted: #f3f0ff;
+  --on-surface-inverted-muted: rgba(243, 240, 255, .62);
+  --glass-tint: rgba(26, 21, 49, .86);
+  --glass-track: rgba(106, 76, 245, .07);
+  --glass-panel-bg: rgba(255, 255, 255, .6);
+  --glass-panel-border: rgba(255, 255, 255, .6);
+  --glass-card-bg: rgba(255, 255, 255, .62);
+  --glass-card-border: rgba(255, 255, 255, .7);
+  --tone-urgent: #c8102e;
+  --tone-due: #a85a00;
+  --tone-new: #6a4cf5;
+  --tone-good: #127035;
+  --tone-quiet: #c9c4dc;
+
+  /* Shell and Dashboard tokens (from the approved prototype). */
+  --surface-soft: #f8f6fd;
+  --ink-2: #3e3a57;
+  --faint: #8c86a6;
+  --violet: #6a4cf5;
+  --violet-ink: #5434e0;
+  --violet-soft: #efeaff;
+  --violet-soft-2: #e2d9ff;
+  --grad: linear-gradient(135deg, #6e4ff6 0%, #5636e6 100%);
+  --good: #127035;
+  --good-soft: #e3f5e9;
+  --due: #a85a00;
+  --due-soft: #fff1dc;
+  --urgent: #c8102e;
+  --urgent-soft: #fde7ea;
+  --rec: #d93a40;
+  --rec-ink: #b4232a;
+  --teal-soft: #e3f3f0;
+  --teal-ink: #0f6b61;
+  --rail: #ffffff;
+  --rail-line: #ece9f5;
+  --rail-ink: #6b6585;
+  --rail-active: #efeaff;
+  --dock: #1a1531;
+  --dock-2: #241d42;
+  --dock-3: #2f2754;
+  --dock-ink: #f3f0ff;
+  --dock-muted: #a69fc6;
+  --dock-line: #3a3260;
+  --folder-back: #e4dcff;
+  --folder-paper: #f6f3ff;
+  /* Paper previews of proposals and contracts stay paper in both themes. */
+  --paper: #ffffff;
+  --paper-2: #f5f3fb;
+  --paper-3: #ece8f8;
+  --paper-line: #e7e3f1;
+  --paper-ink: #221e3a;
+  --shadow-1: 0 1px 2px rgba(23, 20, 42, .04), 0 2px 8px rgba(23, 20, 42, .04);
+  --shadow-2: 0 2px 6px rgba(23, 20, 42, .06), 0 14px 34px -10px rgba(60, 40, 140, .2);
+
+  --font-body: var(--font-geist), -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-hand: var(--font-caveat), "Bradley Hand", cursive;
+  font-family: var(--font-body);
+}
+:root[data-theme="dark"] .sm-theme.sm-app {
+  --primary: #6a4cf5;
+  --on-primary: #ffffff;
+  --accent-blue: #bba8ff;
+  --ink: #f3f0ff;
+  --ink-muted: #a39dc2;
+  --canvas: #0d0a17;
+  --surface-1: #16122a;
+  --surface-2: #241e40;
+  --hairline: #2a2446;
+  --hairline-soft: #211c39;
+  --success: #5fd48a;
+  --success-soft: rgba(95, 212, 138, .13);
+  --warn: #f4b055;
+  --warn-soft: rgba(244, 176, 85, .13);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, .35);
+  --shadow-pop: 0 2px 8px rgba(0, 0, 0, .35), 0 18px 40px -14px rgba(0, 0, 0, .7);
+  --overlay-hover: rgba(139, 108, 255, .08);
+  --surface-inverted: #e9e4fa;
+  --surface-inverted-2: #d9d1f5;
+  --on-surface-inverted: #17142a;
+  --on-surface-inverted-muted: rgba(23, 20, 42, .62);
+  --glass-tint: rgba(243, 240, 255, .86);
+  --glass-track: rgba(139, 108, 255, .1);
+  --glass-panel-bg: rgba(22, 18, 42, .6);
+  --glass-panel-border: rgba(255, 255, 255, .1);
+  --glass-card-bg: rgba(22, 18, 42, .62);
+  --glass-card-border: rgba(255, 255, 255, .1);
+  --tone-urgent: #ff7a8a;
+  --tone-due: #f4b055;
+  --tone-new: #8b6cff;
+  --tone-good: #5fd48a;
+  --tone-quiet: #4a4370;
+
+  --surface-soft: #1b1631;
+  --ink-2: #d3cdeb;
+  --faint: #7e779f;
+  --violet: #8b6cff;
+  --violet-ink: #bba8ff;
+  --violet-soft: #2a2152;
+  --violet-soft-2: #372b6b;
+  --grad: linear-gradient(135deg, #6e4ff6 0%, #5636e6 100%);
+  --good: #5fd48a;
+  --good-soft: rgba(95, 212, 138, .13);
+  --due: #f4b055;
+  --due-soft: rgba(244, 176, 85, .13);
+  --urgent: #ff7a8a;
+  --urgent-soft: rgba(255, 122, 138, .13);
+  --rec: #d93a40;
+  --rec-ink: #ff8e95;
+  --teal-soft: rgba(70, 200, 180, .13);
+  --teal-ink: #6fdccb;
+  --rail: #100c1e;
+  --rail-line: #211c39;
+  --rail-ink: #a39dc2;
+  --rail-active: #2a2152;
+  --dock: #161029;
+  --dock-2: #211a3d;
+  --dock-3: #2c2450;
+  --dock-ink: #f3f0ff;
+  --dock-muted: #a69fc6;
+  --dock-line: #382f5e;
+  --folder-back: #2d2461;
+  --folder-paper: #3b3178;
+  --paper: #f1eefa;
+  --paper-2: #cfc8ea;
+  --paper-3: #b7ade0;
+  --paper-line: rgba(255, 255, 255, 0);
+  --paper-ink: #221e3a;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .35);
+  --shadow-2: 0 2px 8px rgba(0, 0, 0, .35), 0 18px 40px -14px rgba(0, 0, 0, .7);
+}
+
 @theme inline {
   --color-primary: var(--primary);
   --color-on-primary: var(--on-primary);
@@ -230,7 +389,7 @@ a {
 .row-hover:hover { background: var(--overlay-hover); }
 
 /* ---------- theme toggle: liquid-glass sliding sun/moon pill ----------
-   Same split as .glass-nav/.nav-pill-wrap: WebKit won't reliably clip
+   Same split as .glass-nav: WebKit won't reliably clip
    backdrop-filter to a rounded corner on the same element, so the rounded,
    clipping box (track, thumb) never carries backdrop-filter itself — the
    blur lives on a plain absolutely-filled child instead. */
@@ -344,25 +503,6 @@ a {
 .glass-glow-3 { bottom: -70px; left: -50px; width: 210px; height: 210px; background: #c7c7cc; opacity: 0.3; }
 :root[data-theme="dark"] .sm-theme .glass-glow { opacity: 0.5; filter: blur(52px); }
 
-/* The mobile nav drawer overlays live page content directly (unlike the
-   desktop sidebar, which sits beside a calm, static background) — a 50%
-   translucent glass panel over busy dashboard cards behind it reads as
-   illegible clutter, especially in any WebView where backdrop-filter is
-   silently ignored (it isn't universally supported), which leaves just
-   the raw translucent tint with no blur softening it at all. Bump the
-   drawer's own tint to near-opaque so it stays legible with or without
-   the blur actually rendering, without touching the desktop sidebar's
-   lighter glass look. */
-.mobile-nav-glass { --glass-panel-bg: rgba(255, 255, 255, 0.97); }
-:root[data-theme="dark"] .sm-theme .mobile-nav-glass { --glass-panel-bg: rgba(28, 28, 30, 0.97); }
-
-/* Floating bottom tab bar (phones only, see MobileNav.tsx) — same
-   legibility reasoning as .mobile-nav-glass above: it floats over
-   whatever page content is scrolled beneath it, so it needs a near-
-   opaque tint rather than the desktop sidebar's lighter glass look. */
-.mobile-bottom-nav { --glass-panel-bg: rgba(255, 255, 255, 0.96); box-shadow: 0 10px 34px rgba(0, 0, 0, 0.18); }
-:root[data-theme="dark"] .sm-theme .mobile-bottom-nav { --glass-panel-bg: rgba(28, 28, 30, 0.96); box-shadow: 0 10px 34px rgba(0, 0, 0, 0.45); }
-
 /* ---------- dashboard: card-level liquid-glass ----------
    Same split-layer technique as .glass-nav above (see that comment for
    why) — .glass-card only rounds/clips/borders, .glass-card-blur (a
@@ -392,26 +532,6 @@ a {
    language via a plain opaque surface instead. */
 .glass-card-solid {
   background: var(--surface-1);
-}
-
-/* ---------- sidebar: liquid-glass active-item pill ----------
-   Same split as .glass-nav: the outer box only rounds + clips, the blur
-   lives on a separate absolutely-filled inner layer — WebKit won't reliably
-   clip a rounded corner that has backdrop-filter on the very same element. */
-.nav-pill-wrap {
-  position: relative;
-  border-radius: var(--r-md);
-  overflow: hidden;
-  isolation: isolate;
-  border: 1px solid var(--glass-border);
-  box-shadow: inset 0 1px 0 var(--glass-highlight), inset 0 -8px 12px -8px rgba(0, 0, 0, 0.22), 0 4px 16px rgba(0, 0, 0, 0.1);
-}
-.nav-pill {
-  position: absolute;
-  inset: 0;
-  background: var(--glass-tint);
-  backdrop-filter: blur(14px) saturate(180%);
-  -webkit-backdrop-filter: blur(14px) saturate(180%);
 }
 
 /* ---------- theme-aware brand logo: swap image instead of recoloring ---------- */
@@ -572,21 +692,66 @@ a {
   z-index: 70;
   height: env(safe-area-inset-top);
 }
+/* The backdrop carries .sm-theme alone (layout.tsx), so sign-in and client
+   pages keep their own canvas. Only while the app frame is on the page is
+   it the violet canvas (the same colors as --canvas in the two violet
+   blocks at the top of this file). */
+html:has([data-shell-root]) .status-bar-backdrop { background: #f4f2fa; }
+:root[data-theme="dark"]:has([data-shell-root]) .status-bar-backdrop { background: #0d0a17; }
 
 /* The contract screen (/deals/[id]) puts the paper and its cards side by
    side, with room on the paper's right for the "Just heard" note, so it
    takes more of a wide screen than other pages. */
 main:has([data-wide-page]) { max-width: 1560px; }
 
+/* The app frame's shared bottom line (components/shell): what's fixed to
+   the bottom of the screen sits above it, with
+   bottom: calc(var(--shell-bottom, 0px) + 16px). It's the phone's tab bar
+   (62px plus the home indicator), and 0 on a computer. The contract
+   screen's action bar (contract.module.css) reads --action-bar-bottom. */
+.sm-app {
+  --shell-bottom: 0px;
+}
+@media (max-width: 767px) {
+  .sm-app {
+    --shell-bottom: calc(62px + max(12px, env(safe-area-inset-bottom)));
+    --action-bar-bottom: calc(var(--shell-bottom) + 12px);
+  }
+}
+
+/* The app frame's sticky top chrome (components/shell), only while the
+   frame is on the page: --shell-bar is the bar's own height (the
+   computer's top bar, 73px, or the phone's header, 59px; both bars use it
+   as their min-height), and --shell-top is how much of the window it
+   covers (in the iPhone app the phone header sits below the clock). Links
+   to an anchor and scrollIntoView land below it, each target keeping its
+   own scroll margin under the bar. Anything sticky in a page sits under
+   it with top: calc(var(--shell-top, 0px) + 24px). Next reads this same
+   scroll padding to tell whether a new page's top is already in view. */
+html:has([data-shell-root]) {
+  --shell-bar: 73px;
+  --shell-top: var(--shell-bar);
+  scroll-padding-top: var(--shell-top);
+}
+@media (max-width: 767px) {
+  html:has([data-shell-root]) {
+    --shell-bar: 59px;
+  }
+  html[data-mobile-app]:has([data-shell-root]) {
+    --shell-top: calc(var(--shell-bar) + env(safe-area-inset-top));
+  }
+}
+
 /* On a phone the contract screen's action bar is fixed above the tab bar,
    where the help button would sit on its main button: the help button and
-   its panel move up above the bar while the bar is on the page. */
+   its panel move up above the bar (about 54px tall) while the bar is on
+   the page. */
 @media (max-width: 767px) {
   body:has([data-action-bar]) .faq-launcher {
-    bottom: calc(max(14px, env(safe-area-inset-bottom)) + 136px);
+    bottom: calc(var(--action-bar-bottom, var(--shell-bottom, 0px)) + 66px);
   }
   body:has([data-action-bar]) .faq-panel {
-    bottom: calc(max(14px, env(safe-area-inset-bottom)) + 196px);
-    max-height: min(560px, calc(100dvh - max(14px, env(safe-area-inset-bottom)) - 280px));
+    bottom: calc(var(--action-bar-bottom, var(--shell-bottom, 0px)) + 126px);
+    max-height: min(560px, calc(100dvh - var(--action-bar-bottom, var(--shell-bottom, 0px)) - 210px));
   }
 }

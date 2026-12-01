@@ -6,7 +6,7 @@ import { generateCallRecapScript, synthesizeSpeech, isFishAudioConfigured } from
 import { reportError } from "@/lib/error-report";
 
 // Played once, right when a locally-recorded call is stopped (see
-// LocalCaptureBanner) — a spoken recap of what the call produced. This is a
+// LiveCall.tsx and LiveDealView.tsx): a spoken recap of what the call produced. This is a
 // nice-to-have on top of the real extraction flow, not part of it: any
 // failure here (not configured, no session, nothing extracted yet, Fish
 // Audio outage) returns 204 so the caller just skips playing anything,

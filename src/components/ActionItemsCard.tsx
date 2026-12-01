@@ -97,8 +97,10 @@ export default function ActionItemsCard({
                   onClick={() => toggle(item.id)}
                   className="mt-0.5 flex h-[18px] w-[18px] flex-none items-center justify-center rounded-[5px] text-[11px]"
                   style={{
-                    border: `1.5px solid ${done ? "var(--accent-blue)" : "var(--hairline)"}`,
-                    background: done ? "var(--accent-blue)" : "transparent",
+                    // --primary, not the accent: the dark theme's accent is a
+                    // light violet and the white tick vanished on it.
+                    border: `1.5px solid ${done ? "var(--primary)" : "var(--hairline)"}`,
+                    background: done ? "var(--primary)" : "transparent",
                     color: "#fff",
                   }}
                   title={done ? "Mark as open" : "Mark as done"}

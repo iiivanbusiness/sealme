@@ -11,20 +11,26 @@ const { prisma, view } = vi.hoisted(() => ({
     phoneCall: { findMany: vi.fn(), count: vi.fn() },
     user: { count: vi.fn() },
     auditLog: { findMany: vi.fn() },
+    lead: { findMany: vi.fn() },
   },
 }));
+// The leads a rep can open (see lead-visibility.ts).
+const REP_LEADS = { OR: [{ ownerId: "u1" }, { tasks: { some: { assigneeId: "u1" } } }] };
 vi.mock("@/lib/db", () => ({ prisma }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
 vi.mock("@/lib/permissions", () => ({ currentUserWithRole: async () => ({ id: "u1" }) }));
 vi.mock("@/lib/deal-visibility", () => ({
   dealVisibilityFilter: async () => (view.canViewAll ? { where: {}, canViewAll: true, userId: "u1" } : { where: { OR: [{ ownerId: "u1" }, { ownerId: null }] }, canViewAll: false, userId: "u1" }),
 }));
+vi.mock("@/lib/lead-visibility", () => ({
+  leadAccess: async () => (view.canViewAll ? { where: {}, canViewAll: true, canAssign: true, userId: "u1" } : { where: REP_LEADS, canViewAll: false, canAssign: false, userId: "u1" }),
+}));
 vi.mock("@/lib/webhooks", () => ({ dispatchWebhookEvent: async () => {} }));
 vi.mock("@/lib/webhook-events", () => ({ dispatchLeadsUpdated: async () => {}, leadChanges: () => ({}) }));
 vi.mock("@/lib/error-report", () => ({ reportError: async () => {} }));
 vi.mock("@/lib/cold-call", () => ({ NEW_LEAD_NAME: "New lead from a call", PLACEHOLDER_CLIENT: "New client" }));
 
-import { dashboardData } from "./dashboard-data";
+import { dashboardData, openLeadId } from "./dashboard-data";
 import { leadIsInactive } from "./lead-pipeline";
 import { needsReminder, stillWaiting, type WaitingDoc } from "./waiting";
 
@@ -63,7 +69,7 @@ function row(o: { id?: string; kind?: string; status?: string; deliveryMethod?: 
       // read keeps (derivedDeals is read with that filter).
       derivedDeals: o.derived ?? [],
       // The latest call where they talked, as the read narrows it.
-      lead: lead && { ownerId: "u1", ...lead, phoneCalls: o.lastTalk ? [{ startedAt: o.lastTalk }] : [], deals: [] },
+      lead: lead && { id: "lead1", ownerId: "u1", ...lead, phoneCalls: o.lastTalk ? [{ startedAt: o.lastTalk }] : [], deals: [] },
     },
   };
 }
@@ -135,6 +141,7 @@ describe("What the Dashboard reads as out with clients", () => {
     prisma.phoneCall.count.mockResolvedValue(0);
     prisma.user.count.mockResolvedValue(3);
     prisma.auditLog.findMany.mockResolvedValue([]);
+    prisma.lead.findMany.mockResolvedValue([]);
   });
 
   it("leaves dead proposals out of the query, by the same rules as stillWaiting", async () => {
@@ -302,7 +309,7 @@ describe("What the Dashboard reads as out with clients", () => {
     prisma.contract.count.mockResolvedValue(500);
 
     const { result } = await load();
-    expect(result.needs.reminders.rows).toEqual([{ dealId: "d-mine", contractId: "mine", name: "Priya Shah", quietDays: 20, opened: false, to: "office@acme.test" }]);
+    expect(result.needs.reminders.rows).toEqual([{ dealId: "d-mine", contractId: "mine", leadId: "lead1", name: "Priya Shah", quietDays: 20, opened: false, to: "office@acme.test" }]);
     expect(result.needs.reminders.more).toBe(0);
   });
 
@@ -337,6 +344,74 @@ describe("What the Dashboard reads as out with clients", () => {
     expect(matches(ready(null, undefined), where)).toBe(false);
   });
 
+  it("hands over each document's lead and an approval's deadline, from the same reads", async () => {
+    const due = new Date("2026-11-16T17:00:00Z");
+    prisma.reviewStep.findMany.mockResolvedValue([
+      { id: "s1", dueAt: due, contract: { reviewSteps: [{ id: "s1" }], deal: { id: "d1", service: "Audit", client: { name: "Acme" }, lead: { id: "L1", name: "Dana Lee" } } } },
+      { id: "s2", dueAt: null, contract: { reviewSteps: [{ id: "s2" }], deal: { id: "d2", service: "", client: { name: "Bo & Co" }, lead: null } } },
+      // Someone else's step comes first on this one: not the viewer's turn yet.
+      { id: "s3", dueAt: null, contract: { reviewSteps: [{ id: "s0" }], deal: { id: "d3", service: "", client: { name: "Cy" }, lead: null } } },
+    ]);
+    prisma.deal.findMany.mockResolvedValue([
+      { id: "d4", status: "ready", service: "Payroll", client: { name: "Di" }, lead: { id: "L4", name: "Di Lane" }, contract: { status: "draft", viewedAt: null } },
+      { id: "d5", status: "missing_info", service: "Tax", client: { name: "Eve" }, lead: null, contract: null },
+    ]);
+    const { result } = await load();
+    expect(result.needs.approvals).toEqual([
+      { dealId: "d1", leadId: "L1", name: "Dana Lee", service: "Audit", dueAt: due },
+      { dealId: "d2", leadId: null, name: "Bo & Co", service: "", dueAt: null },
+    ]);
+    expect(result.needs.toSend.rows.map((r) => [r.dealId, r.leadId, r.name])).toEqual([
+      ["d4", "L4", "Di Lane"],
+      ["d5", null, "Eve"],
+    ]);
+    const approvals = prisma.reviewStep.findMany.mock.calls[0][0].select;
+    expect(approvals.dueAt).toBe(true);
+    expect(approvals.contract.select.deal.select.lead.select).toEqual({ id: true, name: true });
+    expect(prisma.deal.findMany.mock.calls[0][0].select.lead.select).toEqual({ id: true, name: true });
+    expect(prisma.contract.findMany.mock.calls[0][0].select.deal.select.lead.select.id).toBe(true);
+    // Someone who sees every deal can open every lead: nothing more to read.
+    expect(prisma.lead.findMany).not.toHaveBeenCalled();
+  });
+
+  it("links a rep's rows only to the leads they can open", async () => {
+    view.canViewAll = false;
+    prisma.contract.findMany.mockResolvedValueOnce([row({ id: "mine", sentAt: daysAgo(20) })]);
+    prisma.reviewStep.findMany.mockResolvedValue([
+      // A teammate's lead the rep was asked to review a contract for.
+      { id: "s1", dueAt: null, contract: { reviewSteps: [{ id: "s1" }], deal: { id: "d1", service: "Audit", client: { name: "Acme" }, lead: { id: "L1", name: "Dana Lee" } } } },
+      { id: "s2", dueAt: null, contract: { reviewSteps: [{ id: "s2" }], deal: { id: "d2", service: "Tax", client: { name: "Bo" }, lead: { id: "L2", name: "Bo Park" } } } },
+    ]);
+    prisma.deal.findMany.mockResolvedValue([
+      // The rep's deal whose lead moved to someone else.
+      { id: "d4", status: "ready", service: "Payroll", client: { name: "Di" }, lead: { id: "L4", name: "Di Lane" }, contract: { status: "draft", viewedAt: null } },
+    ]);
+    prisma.lead.findMany.mockResolvedValue([{ id: "lead1" }, { id: "L2" }]);
+
+    const result = await dashboardData({ workspaceId: "w1", me, tz: TZ, now: NOW, waiting: false });
+    expect(prisma.lead.findMany).toHaveBeenCalledTimes(1);
+    const read = prisma.lead.findMany.mock.calls[0][0];
+    // The same rule the lead page opens a lead with, inside an AND.
+    expect(read.where).toEqual({ workspaceId: "w1", id: { in: expect.any(Array) }, AND: [REP_LEADS] });
+    expect([...read.where.id.in].sort()).toEqual(["L1", "L2", "L4", "lead1"]);
+    expect(read.select).toEqual({ id: true });
+    // The names stay, only the links go.
+    expect(result.needs.reminders.rows.map((r) => [r.leadId, r.name])).toEqual([["lead1", "Priya Shah"]]);
+    expect(result.needs.approvals.map((r) => [r.leadId, r.name])).toEqual([
+      [null, "Dana Lee"],
+      ["L2", "Bo Park"],
+    ]);
+    expect(result.needs.toSend.rows.map((r) => [r.leadId, r.name])).toEqual([[null, "Di Lane"]]);
+  });
+
+  it("reads nothing more for a rep when no row names a lead", async () => {
+    view.canViewAll = false;
+    prisma.deal.findMany.mockResolvedValue([{ id: "d5", status: "missing_info", service: "Tax", client: { name: "Eve" }, lead: null, contract: null }]);
+    const result = await dashboardData({ workspaceId: "w1", me, tz: TZ, now: NOW, waiting: false });
+    expect(prisma.lead.findMany).not.toHaveBeenCalled();
+    expect(result.needs.toSend.rows.map((r) => r.leadId)).toEqual([null]);
+  });
+
   it("asks for a name on a call written up lately, however long ago it happened", async () => {
     await load();
     const [unnamed] = prisma.phoneCall.findMany.mock.calls.map((c) => c[0]);
@@ -363,5 +438,20 @@ describe("What the Dashboard reads as out with clients", () => {
     const result = await dashboardData({ workspaceId: "w1", me, tz: TZ, now: NOW, phone: true });
     expect(prisma.contract.findMany).not.toHaveBeenCalled();
     expect(result.waiting).toBeNull();
+  });
+});
+
+describe("openLeadId", () => {
+  it("keeps a lead the viewer can open and drops the rest", () => {
+    const open = new Set(["L1"]);
+    expect(openLeadId("L1", open)).toBe("L1");
+    expect(openLeadId("L2", open)).toBeNull();
+    expect(openLeadId(null, open)).toBeNull();
+    expect(openLeadId(undefined, open)).toBeNull();
+  });
+
+  it("keeps every lead for someone who can open them all", () => {
+    expect(openLeadId("L2", null)).toBe("L2");
+    expect(openLeadId(null, null)).toBeNull();
   });
 });

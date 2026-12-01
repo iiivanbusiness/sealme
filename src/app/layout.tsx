@@ -1,10 +1,24 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Inter, Baloo_2 } from "next/font/google";
+import { Geist, Geist_Mono, Inter, Baloo_2, Caveat } from "next/font/google";
 import { PHONE_APP_MARKER } from "@/lib/phone-app";
 import "./globals.css";
 
+// Variable font: the app shell and Dashboard use 400 to 800.
 const geist = Geist({
   variable: "--font-geist",
+  subsets: ["latin"],
+});
+
+// Numbers in the app (minutes, money, counts), so columns line up.
+const geistMono = Geist_Mono({
+  variable: "--font-geist-mono",
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+});
+
+// Handwritten signature names on the paper previews.
+const caveat = Caveat({
+  variable: "--font-caveat",
   subsets: ["latin"],
   weight: ["500", "600"],
 });
@@ -43,7 +57,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#f5f5f7",
+  themeColor: "#f4f2fa",
 };
 
 // Puts the saved theme and which app this is (desktop or iPhone) on <html>
@@ -65,7 +79,7 @@ const THEME_INIT_SCRIPT = `(function () {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${geist.variable} ${inter.variable} ${baloo.variable} h-full antialiased`} suppressHydrationWarning>
+    <html lang="en" className={`${geist.variable} ${geistMono.variable} ${inter.variable} ${baloo.variable} ${caveat.variable} h-full antialiased`} suppressHydrationWarning>
       <head>
         {/* Older iOS (pre-17.4) only recognizes the apple-prefixed tag; Next's
             appleWebApp metadata emits the newer standard one but not this. */}
@@ -73,7 +87,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body className="min-h-full flex flex-col">
-        {/* Only shown in the iPhone app, behind the status bar (globals.css). */}
+        {/* Only shown in the iPhone app, behind the status bar (globals.css).
+            .sm-theme alone, so sign-in and client pages keep their own
+            colors; globals.css turns it violet while the app frame is on
+            the page. */}
         <div className="status-bar-backdrop sm-theme" aria-hidden="true" />
         {children}
       </body>

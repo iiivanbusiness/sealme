@@ -426,8 +426,9 @@ function Review({ kind, review, onRestart, onRetry }: { kind: Kind; review: Cont
 
       <div className="grid grid-cols-1 items-start gap-[18px] lg:grid-cols-[minmax(0,1fr)_300px]">
         {/* First in the page so on a phone the list and Save come before a
-            long contract; on a wide screen it sits to the right. */}
-        <form action={saveAction} className="card flex flex-col gap-3 p-5 lg:sticky lg:top-6 lg:col-start-2 lg:row-start-1">
+            long contract; on a wide screen it sits to the right, sticky
+            just under the app's top bar (--shell-top, globals.css). */}
+        <form action={saveAction} className="card flex flex-col gap-3 p-5 lg:sticky lg:top-[calc(var(--shell-top,0px)_+_24px)] lg:col-start-2 lg:row-start-1">
           <input type="hidden" name="kind" value={kind} />
           <input type="hidden" name="fileName" value={review.fileName} />
           <input type="hidden" name="summary" value={review.summary ?? ""} />
@@ -453,7 +454,7 @@ function Review({ kind, review, onRestart, onRetry }: { kind: Kind; review: Cont
                   {removedCount ? `${removedCount} removed` : `${total} found`}
                 </span>
               </div>
-              <ul className="-mx-2 flex flex-col lg:max-h-[calc(100dvh-440px)] lg:overflow-y-auto">
+              <ul className="-mx-2 flex flex-col lg:max-h-[calc(100dvh_-_440px_-_var(--shell-top,0px))] lg:overflow-y-auto">
                 {fields.map((f) => {
                   const off = !isKept(f.key, removed) || (removed.has(f.key) && !!kinds.get(f.key)?.removable);
                   return (

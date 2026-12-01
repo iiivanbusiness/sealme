@@ -1,0 +1,181 @@
+/* Next steps as a table, with tabs, ticks on the to-dos, and a selection
+   bar and toast floating at the bottom (the approved violet prototype). */
+
+.card { padding: 0; overflow: hidden; container-type: inline-size; }
+.head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; padding: 18px 20px 14px; }
+.titleRow { display: flex; align-items: center; gap: 8px; }
+
+.tabs { display: flex; gap: 2px; max-width: 100%; padding: 4px; overflow-x: auto; border: 1px solid var(--hairline); border-radius: 14px; background: var(--surface-soft); scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; }
+.tab {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .2s, color .2s, box-shadow .2s;
+}
+.tab:hover { color: var(--ink); }
+.tab[aria-selected="true"] { background: var(--surface-1); color: var(--ink); font-weight: 600; box-shadow: var(--shadow-1); }
+:global(:root[data-theme="dark"]) .tab[aria-selected="true"] { background: var(--surface-2); }
+.tab[aria-selected="true"] svg { color: var(--violet); }
+.tabN { font-family: var(--font-mono); font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.tab[aria-selected="true"] .tabN { color: var(--violet-ink); }
+
+.table { display: flex; flex-direction: column; }
+.row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) 180px 104px 136px;
+  align-items: center;
+  column-gap: 14px;
+  padding: 11px 20px;
+  border-top: 1px solid var(--hairline-soft);
+  transition: background .15s, opacity .3s;
+}
+.headRow { padding-top: 9px; padding-bottom: 9px; background: var(--surface-soft); font-size: 11px; font-weight: 600; letter-spacing: .06em; line-height: 1.3; text-transform: uppercase; color: var(--ink-muted); }
+.row:not(.headRow):hover { background: var(--surface-soft); }
+.row.isSel, .row.isSel:hover { background: var(--violet-soft); }
+.row.isDone { opacity: .55; }
+.row.isDone .title { color: var(--ink-muted); text-decoration: line-through; text-decoration-thickness: 1.5px; }
+
+.check { display: flex; align-items: center; }
+.cbx { width: 17px; height: 17px; margin: 0; accent-color: var(--violet); cursor: pointer; }
+.cbx:disabled { cursor: default; }
+
+.step { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.ico { display: grid; flex: none; place-items: center; width: 36px; height: 36px; border-radius: 11px; background: var(--surface-2); color: var(--ink-2); }
+.tUrgent { background: var(--urgent-soft); color: var(--urgent); }
+.tViolet { background: var(--violet-soft); color: var(--violet-ink); }
+.tTeal { background: var(--teal-soft); color: var(--teal-ink); }
+.tDue { background: var(--due-soft); color: var(--due); }
+.row.isSel .ico { background: var(--surface-1); }
+.text { display: flex; flex-direction: column; min-width: 0; }
+.title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 14px; font-weight: 600; line-height: 1.35; }
+.detail { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12.5px; line-height: 1.35; color: var(--ink-muted); }
+
+.lead { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
+.leadName { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ink); text-decoration: none; }
+a.leadName:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+.due { display: flex; min-width: 0; }
+.act { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; min-width: 0; }
+.actBtn { max-width: 100%; }
+.actBtn > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.remindError { max-width: 100%; font-size: 11.5px; line-height: 1.3; text-align: right; color: var(--due); }
+
+.empty { padding: 28px 20px; border-top: 1px solid var(--hairline-soft); text-align: center; color: var(--ink-muted); }
+.foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 12px 20px; border-top: 1px solid var(--hairline-soft); font-size: 12.5px; color: var(--ink-muted); }
+.footLeft { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.setupBtn { padding: 0; border: 0; background: none; font-family: inherit; font-size: 12.5px; font-weight: 600; color: var(--ink-muted); cursor: pointer; }
+.setupBtn:hover { color: var(--ink); }
+.setupBtn:disabled { opacity: .6; cursor: default; }
+
+/* Room under the card while the selection bar floats over the page's end. */
+.spacer { height: 76px; }
+
+/* The selection bar and the toast float at the bottom, over the card's
+   column (left and width come from the card), above the phone tab bar.
+   Where the card runs to the right edge, a right padding (set with them)
+   keeps both clear of the help button in the corner. */
+.floaters {
+  position: fixed;
+  bottom: calc(var(--shell-bottom, 0px) + 16px);
+  left: 16px;
+  right: 16px;
+  z-index: 35;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin: 0 auto;
+  pointer-events: none;
+}
+.floaters > * { pointer-events: auto; }
+.selbar { width: min(780px, 100%); container-type: inline-size; animation: slideUp .35s cubic-bezier(.2, .8, .2, 1); }
+.selbarInner {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 10px 10px 12px;
+  border-radius: 18px;
+  background: #17142a;
+  color: #fff;
+  box-shadow: 0 22px 46px -16px rgba(23, 20, 42, .65);
+}
+:global(:root[data-theme="dark"]) .selbarInner { background: #2a2152; box-shadow: 0 22px 46px -16px rgba(0, 0, 0, .8), inset 0 0 0 1px #3d3176; }
+.selbarIcon { display: grid; flex: none; place-items: center; width: 38px; height: 38px; border-radius: 12px; background: rgba(255, 255, 255, .1); color: #fff; }
+.selbarText { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.selbarText b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 14px; font-weight: 600; line-height: 1.35; }
+.selbarMeta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12.5px; line-height: 1.35; color: rgba(255, 255, 255, .72); }
+.selbarMeta i { width: 3px; height: 3px; border-radius: 50%; background: rgba(255, 255, 255, .45); }
+.selbarLate { font-weight: 600; color: #ff9aa6; }
+.selbarActions { display: flex; flex: none; align-items: center; gap: 6px; }
+/* Its own line height: the button's 1 would clip the descenders. */
+.selbarLabel { min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: 1.35; }
+/* 6px from Mark done, like the buttons between them. */
+.selbarX { margin-left: -8px; color: rgba(255, 255, 255, .72); }
+.selbarX:hover { background: rgba(255, 255, 255, .1); color: #fff; }
+.selbar :focus-visible { outline-color: #fff; }
+
+.toast {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 99px;
+  background: var(--surface-1);
+  color: var(--ink);
+  box-shadow: var(--shadow-2);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  animation: slideUp .3s cubic-bezier(.2, .8, .2, 1);
+}
+.toast svg { color: var(--good); }
+.toastError svg { color: var(--due); }
+
+@keyframes slideUp { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+
+@container (max-width: 860px) {
+  .row { grid-template-columns: 30px minmax(0, 1fr) 96px 136px; }
+  .lead { display: none; }
+}
+@container (max-width: 600px) {
+  .head { padding: 16px; }
+  .headRow { display: none; }
+  .row { grid-template-columns: 26px minmax(0, 1fr) auto; grid-template-areas: "c s s" ". d a"; row-gap: 10px; column-gap: 10px; padding: 14px 16px; }
+  .check { grid-area: c; align-self: start; padding-top: 10px; }
+  .step { grid-area: s; }
+  .due { grid-area: d; }
+  .act { grid-area: a; }
+  .title { white-space: normal; }
+  .foot { padding: 12px 16px; }
+}
+/* A narrow bar: the buttons share a second line, the X goes up beside
+   what's selected. */
+@container (max-width: 560px) {
+  .selbarInner { flex-wrap: wrap; }
+  .selbarX { order: 1; margin-left: 0; }
+  .selbarActions { order: 2; width: 100%; }
+  .selbarActions > * { flex: 1; min-width: 0; }
+}
+@media (max-width: 767px) {
+  .spacer { height: 124px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .selbar, .toast { animation: none; }
+  .row, .tab { transition: none; }
+}

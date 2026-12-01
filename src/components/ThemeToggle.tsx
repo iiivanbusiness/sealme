@@ -1,32 +1,20 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { setTheme, useIsDark } from "./shell/theme";
 
+// The sliding sun and moon switch on the sign-in, sign-up and onboarding
+// pages. Inside the app the top bar has its own icon button; both read and
+// write the same data-theme attribute and "sealme-theme" setting.
 export default function ThemeToggle() {
-  const [isDark, setIsDark] = useState(false);
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setIsDark(document.documentElement.getAttribute("data-theme") === "dark");
-    setMounted(true);
-  }, []);
-
-  function toggle() {
-    const next = !isDark;
-    setIsDark(next);
-    if (next) {
-      document.documentElement.setAttribute("data-theme", "dark");
-      localStorage.setItem("sealme-theme", "dark");
-    } else {
-      document.documentElement.removeAttribute("data-theme");
-      localStorage.setItem("sealme-theme", "light");
-    }
-  }
+  const theme = useIsDark();
+  const isDark = theme === true;
+  // Until the page knows the theme the thumb doesn't slide in from the left.
+  const mounted = theme !== null;
 
   return (
     <button
       type="button"
-      onClick={toggle}
+      onClick={() => setTheme(!isDark)}
       className="theme-toggle"
       data-on={isDark}
       style={mounted ? undefined : { transition: "none" }}

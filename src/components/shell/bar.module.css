@@ -1,0 +1,618 @@
+/* The top bar's parts (breadcrumbs, the minutes meter, the icon buttons
+   and the avatar), the notifications list, the phone header's wordmark
+   and the seal logo. The bar itself and its layout are in
+   shell.module.css. */
+
+.topLeft {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.topRight {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ---------- Icon buttons ---------- */
+.iconBtn {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--ink-muted);
+  cursor: pointer;
+  text-decoration: none;
+  transition: background-color .2s, color .2s, transform .15s;
+}
+.iconBtn:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+.iconBtn:active {
+  transform: scale(.94);
+}
+.iconBtn[aria-expanded="true"] {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+.iconBtnError {
+  color: var(--rec-ink);
+}
+.errorDot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--rec);
+  box-shadow: 0 0 0 2px var(--canvas);
+}
+.vsep {
+  width: 1px;
+  height: 24px;
+  flex: none;
+  margin: 0 2px;
+  background: var(--hairline);
+}
+
+/* The theme button holds both icons; the theme attribute shows one. */
+.themeSun {
+  display: none;
+}
+.themeMoon {
+  display: grid;
+}
+:global(:root[data-theme="dark"]) .themeSun {
+  display: grid;
+}
+:global(:root[data-theme="dark"]) .themeMoon {
+  display: none;
+}
+
+.avatarBtn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  margin-left: 2px;
+  border-radius: 50%;
+  text-decoration: none;
+}
+.avatar {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--canvas), 0 0 0 3.5px var(--violet-soft-2);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  transition: box-shadow .2s, transform .2s;
+}
+.avatarBtn:hover .avatar {
+  box-shadow: 0 0 0 2px var(--canvas), 0 0 0 3.5px var(--violet);
+}
+
+/* ---------- Notifications ---------- */
+.bellWrapRail {
+  position: relative;
+}
+/* Not positioned: the phone list hangs from the header itself. */
+.bellWrapHeader {
+  display: contents;
+}
+.badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 99px;
+  background: var(--rec);
+  box-shadow: 0 0 0 2px var(--rail);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 17px;
+  text-align: center;
+  pointer-events: none;
+  animation: countIn .25s ease-out;
+}
+.badge.badgeOnCanvas {
+  top: 3px;
+  right: 3px;
+  box-shadow: 0 0 0 2px var(--canvas);
+}
+.notePanel {
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  background: var(--surface-1);
+  box-shadow: var(--shadow-2);
+  color: var(--ink);
+  text-align: left;
+  animation: pop .18s ease-out;
+}
+.notePanelRail {
+  position: fixed;
+  width: 340px;
+  max-height: min(440px, calc(100dvh - 24px));
+}
+.notePanelHeader {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 12px;
+  right: 12px;
+  max-height: min(440px, calc(100dvh - 140px));
+}
+.noteHead {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+.noteTitle {
+  font-size: 14px;
+  font-weight: 600;
+}
+.noteMarkAll {
+  padding: 4px 6px;
+  margin: -4px -6px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--violet-ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.noteMarkAll:hover {
+  background: var(--violet-soft);
+}
+.noteList {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+}
+.noteEmpty {
+  padding: 28px 12px;
+  color: var(--ink-muted);
+  font-size: 13px;
+  text-align: center;
+}
+.noteItem {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.noteItem:hover {
+  background: var(--surface-2);
+}
+.noteUnread {
+  background: var(--surface-soft);
+}
+.noteItemTitle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.noteUnread .noteItemTitle {
+  font-weight: 600;
+}
+.noteDot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--violet);
+}
+.noteTruncate {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.noteBody {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--ink-muted);
+  font-size: 12.5px;
+  line-height: 1.4;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.noteTime {
+  color: var(--faint);
+  font-size: 11.5px;
+}
+
+/* ---------- Breadcrumbs ---------- */
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 14px;
+}
+.crumb {
+  flex: none;
+  color: var(--ink-muted);
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.crumb:hover {
+  color: var(--ink);
+}
+.crumbSep {
+  flex: none;
+  color: var(--faint);
+}
+.crumbMenu {
+  position: relative;
+  min-width: 0;
+}
+.crumbCurrent {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.crumbText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* The negative side margins make the menu wrapper 8px narrower than the
+   button, so the cap adds them back (a plain 100% clipped "Overview"). */
+.crumbBtn {
+  max-width: calc(100% + 8px);
+  margin: -5px -4px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color .2s, color .2s;
+}
+.crumbBtn:hover,
+.crumbBtn[aria-expanded="true"] {
+  background: var(--surface-2);
+}
+/* Two classes: svgs get a theme-fade transition from globals.css that
+   would otherwise drop the chevron's turn. */
+.crumbs .crumbBtn svg {
+  flex: none;
+  color: var(--ink-muted);
+  transition: transform .2s;
+}
+.crumbBtn[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.crumbCount {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: var(--violet-soft);
+  color: var(--violet-ink);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+  animation: countIn .3s ease-out;
+}
+.menuPop {
+  position: absolute;
+  top: calc(100% + 12px);
+  left: -8px;
+  z-index: 50;
+  min-width: 230px;
+  max-width: min(320px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  background: var(--surface-1);
+  box-shadow: var(--shadow-2);
+  list-style: none;
+  animation: pop .18s ease-out;
+}
+.menuItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  color: var(--ink-2);
+  font-size: 13.5px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.menuItem:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+.menuItem[aria-current="page"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+.menuItem svg {
+  flex: none;
+  color: var(--violet);
+}
+.menuKid {
+  padding-left: 24px;
+  font-weight: 400;
+}
+
+/* ---------- Minutes, drawn as a call's waveform ---------- */
+.meter {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 14px 0 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  background: var(--surface-1);
+  box-shadow: var(--shadow-1);
+  color: var(--ink);
+  text-decoration: none;
+  transition: border-color .2s, box-shadow .2s;
+}
+a.meter:hover {
+  border-color: var(--violet-soft-2);
+  box-shadow: var(--shadow-2);
+}
+.meterIcon {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--violet-soft);
+  color: var(--violet-ink);
+}
+.meterText {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+.meterK {
+  color: var(--ink-muted);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.meterV {
+  color: var(--ink-muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.meterV b {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.wave {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+}
+.wave i {
+  width: 2.5px;
+  border-radius: 2px;
+  background: var(--hairline);
+  transform-origin: center;
+  animation: grow .7s cubic-bezier(.2, .8, .2, 1) both;
+}
+:global(:root[data-theme="dark"]) .wave i {
+  background: #332b55;
+}
+.wave i.waveUsed,
+:global(:root[data-theme="dark"]) .wave i.waveUsed {
+  background: linear-gradient(180deg, #957cff, #5b3be8);
+}
+.meterNear .wave i.waveUsed,
+:global(:root[data-theme="dark"]) .meterNear .wave i.waveUsed {
+  background: linear-gradient(180deg, #f7c784, #e08a1e);
+}
+.meterOver .wave i.waveUsed,
+:global(:root[data-theme="dark"]) .meterOver .wave i.waveUsed {
+  background: linear-gradient(180deg, #ff8e95, #d93a40);
+}
+.meterNear .meterIcon {
+  background: var(--due-soft);
+  color: var(--due);
+}
+.meterOver {
+  border-color: color-mix(in srgb, var(--rec) 35%, var(--hairline));
+}
+.meterOver .meterIcon {
+  background: var(--urgent-soft);
+  color: var(--rec-ink);
+}
+.meter:hover .wave i.waveUsed {
+  animation: eq 1.2s ease-in-out infinite;
+}
+.meterTip {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 50;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--ink);
+  color: var(--canvas);
+  font-size: 12px;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(-4px);
+  pointer-events: none;
+  transition: opacity .15s, transform .15s;
+}
+.meter:hover .meterTip,
+.meter:focus-visible .meterTip {
+  opacity: 1;
+  transform: none;
+}
+.meterPending .meterIcon {
+  opacity: .5;
+}
+.meterPending .meterK,
+.meterPending .meterV {
+  width: 70px;
+  height: 10px;
+  margin: 2px 0;
+  border-radius: 99px;
+  background: var(--surface-2);
+}
+.meterPending .wave i {
+  animation: none;
+  opacity: .6;
+}
+
+/* ---------- Phone header ---------- */
+/* On the narrowest phones, with a call's pill beside it, the name gives
+   way before anything runs off the screen. */
+.wordmark {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--ink);
+  font-family: var(--font-brand);
+  font-size: 21px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -.3px;
+  text-decoration: none;
+}
+.mtopRight {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+/* ---------- The seal: black on light, white on dark ---------- */
+.seal {
+  position: relative;
+  flex: none;
+  display: inline-block;
+  line-height: 0;
+}
+.seal img {
+  display: block;
+  max-width: 100%;
+}
+.seal .sealDark {
+  display: none;
+}
+:global(:root[data-theme="dark"]) .seal .sealLight {
+  display: none;
+}
+:global(:root[data-theme="dark"]) .seal .sealDark {
+  display: block;
+}
+
+/* Narrower bars give up the waveform first, then the section name (the
+   container is the top bar itself, shell.module.css). */
+@container (max-width: 920px) {
+  .wave {
+    display: none;
+  }
+  .meter {
+    padding-right: 12px;
+  }
+}
+@container (max-width: 780px) {
+  .crumbRoot {
+    display: none;
+  }
+}
+@container (max-width: 600px) {
+  .meterText {
+    display: none;
+  }
+  .meter {
+    padding-right: 6px;
+  }
+}
+
+@keyframes pop { from { opacity: 0; transform: translateY(-4px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes grow { from { transform: scaleY(.12); } to { transform: scaleY(1); } }
+@keyframes eq { 0%, 100% { transform: scaleY(.35); } 50% { transform: scaleY(1); } }
+@keyframes countIn { from { opacity: 0; transform: scale(.85); } to { opacity: 1; transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .notePanel,
+  .menuPop,
+  .badge,
+  .crumbCount,
+  .wave i,
+  .meter:hover .wave i.waveUsed {
+    animation: none;
+  }
+  .iconBtn,
+  .meterTip,
+  .crumbBtn,
+  .crumbs .crumbBtn svg,
+  .avatar {
+    transition: none;
+  }
+}

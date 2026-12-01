@@ -1,0 +1,93 @@
+/* The month on the Dashboard (the approved violet prototype). */
+
+.card { display: flex; flex-direction: column; container-type: inline-size; }
+.title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.nav { display: flex; flex: none; align-items: center; gap: 2px; margin: -2px -4px 0 0; }
+.navBtn { color: var(--ink-muted); }
+.today {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  margin-right: 4px;
+  padding: 0 10px;
+  border-radius: 9px;
+  background: var(--violet-soft);
+  color: var(--violet-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.today:hover { background: var(--violet-soft-2); color: var(--violet-ink); }
+
+.dow, .days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
+.dow span { padding: 2px 0 6px; text-align: center; font-size: 11px; font-weight: 600; letter-spacing: .04em; color: var(--ink-muted); }
+.days { transition: opacity .2s; }
+.busy { opacity: .5; }
+
+.day {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 40px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background .15s, color .15s, transform .15s;
+}
+.day:hover { background: var(--surface-2); }
+.day:active { transform: scale(.94); }
+.out { color: var(--faint); }
+.isToday { color: var(--violet-ink); font-weight: 700; box-shadow: inset 0 0 0 1.5px var(--violet-soft-2); }
+.sel, .sel:hover { background: var(--grad); color: #fff; box-shadow: 0 8px 16px -8px rgba(91, 59, 232, .85); }
+.dots { display: block; height: 4px; color: var(--violet); background: radial-gradient(circle at 2px 2px, currentColor 1.6px, transparent 2.1px) 0 0 / 6px 4px repeat-x; }
+.sel .dots { color: #fff; }
+.out .dots { opacity: .5; }
+.dots1 { width: 4px; }
+.dots2 { width: 10px; }
+.dots3 { width: 16px; }
+
+.list { display: flex; flex-direction: column; gap: 8px; min-height: 188px; margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--hairline); transition: opacity .2s; }
+.listHead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 13px; }
+.listHead b { font-weight: 600; }
+.listHead span { font-size: 12px; color: var(--ink-muted); }
+.empty { padding: 10px 2px; font-size: 13px; color: var(--ink-muted); }
+.empty a { font-weight: 600; color: var(--violet-ink); text-decoration: none; }
+.empty a:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+.ev { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 9px 10px; border: 1px solid transparent; border-radius: 12px; background: var(--surface-soft); }
+.evTime { flex: none; min-width: 40px; font-family: var(--font-mono); font-size: 12px; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+.evBody { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.evTitle { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; font-weight: 600; line-height: 1.35; }
+.evWho { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; line-height: 1.35; color: var(--ink-muted); text-decoration: none; }
+a.evWho:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+.isOver .evTitle { font-weight: 500; color: var(--ink-muted); }
+.isNow { border-color: var(--violet-soft-2); background: var(--violet-soft); }
+.isNow .evTime { font-weight: 600; color: var(--violet-ink); }
+.evActs { display: flex; flex: none; align-items: center; gap: 6px; }
+.rec { display: inline-block; width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--rec); }
+.done { display: inline-flex; flex: none; align-items: center; gap: 4px; font-size: 12px; color: var(--ink-muted); }
+.more { align-self: flex-start; padding: 2px 0; border: 0; background: none; font-family: inherit; font-size: 12.5px; font-weight: 600; color: var(--violet-ink); cursor: pointer; }
+.more:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* A narrow card keeps the buttons as small as they can be. */
+@container (max-width: 360px) {
+  .callWord { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .day { height: 36px; border-radius: 10px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .day, .days, .list { transition: none; }
+  .day:active { transform: none; }
+}

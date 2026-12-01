@@ -1,150 +1,115 @@
 import type { CSSProperties } from "react";
-import type { Metric, MetricDelta, MetricVisual } from "@/lib/dashboard-overview";
-import { monotonePath } from "./chart-math";
+import type { Metric, MetricDelta } from "@/lib/dashboard-overview";
+import WaxSeal from "@/components/WaxSeal";
+import { Icon, type IconName } from "./icons";
+import f from "./folders.module.css";
+import ui from "./ui.module.css";
 
-// .chip's own padding and size win over utilities (globals.css isn't in a
-// layer), so the small chip is sized inline.
-const SMALL_CHIP: CSSProperties = { padding: "2px 8px 2px 6px", fontSize: 11.5, gap: 3 };
+const ICONS: Record<Metric["key"], IconName> = { calls: "phone", proposals: "send", signed: "pen", value: "dollar" };
 
-// A long value gets a smaller size so it never runs out of a narrow card:
-// two a row on a phone, four a row at 1024px.
+// A long value gets a smaller size so it never runs out of a narrow folder:
+// four a row on a laptop, two a row on a phone (where the folder scales it
+// down a little more, see folders.module.css).
 export function valueSize(value: string): number {
-  if (value.length <= 7) return 26;
-  if (value.length <= 9) return 21;
-  return 17;
+  if (value.length <= 7) return 32;
+  if (value.length <= 9) return 26;
+  return 21;
 }
 
 function Arrow({ dir }: { dir: "up" | "down" }) {
   return (
-    <svg aria-hidden viewBox="0 0 10 10" width={9} height={9} fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round">
+    <svg aria-hidden viewBox="0 0 10 10" width={9} height={9} fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" style={{ display: "block", flex: "none" }}>
       {dir === "up" ? <path d="M5 8.5V1.8M2.2 4.4 5 1.6l2.8 2.8" /> : <path d="M5 1.5v6.7M2.2 5.6 5 8.4l2.8-2.8" />}
     </svg>
   );
 }
 
-// Up is green, down red, flat and new plain. On the dark card the colors
-// would be hard to read, so it keeps to the card's own ink and the arrow
-// says which way it went.
-export function DeltaChip({ delta, inverted = false }: { delta: MetricDelta; inverted?: boolean }) {
-  const arrow = delta.dir === "up" || delta.dir === "down" ? <Arrow dir={delta.dir} /> : null;
-  if (inverted) {
-    return (
-      <span className="chip font-mono-tab" style={{ ...SMALL_CHIP, background: "color-mix(in srgb, var(--on-surface-inverted) 14%, transparent)", color: "var(--on-surface-inverted)" }}>
-        {arrow}
-        {delta.label}
-      </span>
-    );
-  }
-  if (delta.dir === "down") {
-    return (
-      <span className="chip font-mono-tab" style={{ ...SMALL_CHIP, background: "color-mix(in srgb, var(--tone-urgent) 12%, transparent)", color: "var(--tone-urgent)" }}>
-        {arrow}
-        {delta.label}
-      </span>
-    );
-  }
+// How the number compares with the 30 days before: an arrow and the percent
+// (the arrow carries the sign), green up and red down; "New" when there was
+// nothing before, a plain 0% when it held. Screen readers get it in words.
+export function DeltaChip({ delta }: { delta: MetricDelta }) {
+  const pct = delta.label.replace(/^[+-]/, "");
+  const tone = delta.dir === "up" ? f.deltaUp : delta.dir === "down" ? f.deltaDown : delta.dir === "new" ? f.deltaNew : f.deltaFlat;
+  const said =
+    delta.dir === "up"
+      ? `Up ${pct} on the 30 days before`
+      : delta.dir === "down"
+        ? `Down ${pct} on the 30 days before`
+        : delta.dir === "new"
+          ? "New, none in the 30 days before"
+          : "Same as the 30 days before";
   return (
-    <span className={`chip font-mono-tab ${delta.dir === "up" ? "chip-success" : "chip-neutral"}`} style={SMALL_CHIP}>
-      {arrow}
-      {delta.label}
+    <span className={`${f.delta} ${tone}`} data-dir={delta.dir}>
+      <span aria-hidden className="inline-flex items-center gap-[3px]">
+        {(delta.dir === "up" || delta.dir === "down") && <Arrow dir={delta.dir} />}
+        {pct}
+      </span>
+      <span className="sr-only">{said}</span>
     </span>
   );
 }
 
-// Calls a day over the last week: the last bar (today) in full ink.
-function Bars({ values }: { values: number[] }) {
-  const max = Math.max(1, ...values);
+// Who brought the number, most first: up to three faces and "+N".
+function Reps({ reps }: { reps: Metric["reps"] }) {
+  if (reps.shown.length === 0) return <span aria-hidden className={f.avStack} />;
+  const names = reps.shown.map((r) => r.name);
+  const said = `By ${names.length > 1 ? `${names.slice(0, -1).join(", ")}${reps.more ? ", " : " and "}${names[names.length - 1]}` : names[0]}${reps.more ? ` and ${reps.more} more` : ""}`;
   return (
-    <div aria-hidden className="flex h-7 flex-none items-end gap-[3px]">
-      {values.map((v, i) => (
-        <span
-          key={i}
-          className="block w-[5px] rounded-full"
-          style={{
-            height: v > 0 ? `${Math.max(18, Math.round((v / max) * 100))}%` : 3,
-            background: i === values.length - 1 ? "var(--ink)" : "color-mix(in srgb, var(--ink) 20%, transparent)",
-          }}
-        />
+    <span className={`${ui.avs} ${f.avStack}`} role="img" aria-label={said} data-reps={reps.shown.length}>
+      {reps.shown.map((r) => (
+        <span key={r.id} className={`${ui.av} ${ui.avXs}`} style={{ background: r.color }} title={r.name}>
+          {r.initials}
+        </span>
       ))}
-    </div>
-  );
-}
-
-function Sparkline({ values }: { values: number[] }) {
-  const W = 64;
-  const H = 26;
-  const max = Math.max(...values, 0);
-  const pts = values.map((v, i) => ({ x: values.length > 1 ? (i / (values.length - 1)) * W : W, y: max > 0 ? H - 2 - (v / max) * (H - 4) : H - 2 }));
-  return (
-    <svg aria-hidden viewBox={`0 0 ${W} ${H}`} width={W} height={H} className="flex-none overflow-visible">
-      <path d={monotonePath(pts)} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function Icon({ icon }: { icon: "proposal" | "signed" }) {
-  return (
-    <span aria-hidden className="flex h-8 w-8 flex-none items-center justify-center rounded-full" style={{ background: "var(--surface-2)", color: "var(--ink)" }}>
-      <svg viewBox="0 0 16 16" width={15} height={15} fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
-        {icon === "proposal" ? (
-          <>
-            <path d="M9.5 1.75H4.25a1 1 0 0 0-1 1v10.5a1 1 0 0 0 1 1h7.5a1 1 0 0 0 1-1V5L9.5 1.75Z" />
-            <path d="M9.5 1.75V5h3.25M5.75 8.25h4.5M5.75 10.75h3" />
-          </>
-        ) : (
-          <>
-            <path d="M2 12.5c1.6-1.4 2.6-4.4 3.9-4.4 1.2 0 .4 3 1.6 3 1 0 1.5-1.8 2.5-1.8.8 0 .9 1.1 1.8 1.1" />
-            <path d="M2 14.5h12M10.5 2.5l2.5 2.5-4.5 4.5H6V7l4.5-4.5Z" />
-          </>
-        )}
-      </svg>
+      {reps.more > 0 && <span className={`${ui.av} ${ui.avXs} ${ui.avMore}`}>+{reps.more}</span>}
     </span>
   );
 }
 
-function Visual({ visual }: { visual: MetricVisual }) {
-  if (visual.kind === "bars") return <Bars values={visual.values} />;
-  if (visual.kind === "line") return <Sparkline values={visual.values} />;
-  return <Icon icon={visual.icon} />;
-}
-
-// One number on the top row of the Dashboard: what it is, the number, how
-// it compares with the 30 days before, and a small picture of it in the
-// corner. Value signed is the one dark card.
-export default function MetricCard({ metric }: { metric: Metric }) {
-  const { label, value, delta, sub, visual, highlight } = metric;
-  const muted = highlight ? "var(--on-surface-inverted-muted)" : "var(--ink-muted)";
+// One of the four numbers for the last 30 days, drawn as a folder: the
+// icon and the change on top, what it is and the number, then who brought
+// it and what it compares with. Value signed is the dark violet one.
+export default function MetricCard({ metric, index = 0 }: { metric: Metric; index?: number }) {
+  const { key, label, value, delta, sub, highlight, foot, reps } = metric;
+  const style = { animationDelay: `${index * 70}ms`, "--value-size": `${valueSize(value)}px` } as CSSProperties;
   return (
-    <div
-      role="group"
-      aria-label={label}
-      className={`glass-card flex min-h-[128px] min-w-0 flex-col justify-between gap-3 p-4 sm:p-5${highlight ? "" : " glass-card-solid"}`}
-      style={highlight ? { background: "var(--surface-inverted)", color: "var(--on-surface-inverted)", borderColor: "transparent" } : undefined}
-    >
-      <div className="flex min-w-0 items-start justify-between gap-2">
-        <div className="min-w-0 pt-0.5 text-[12.5px] font-medium leading-tight" style={{ color: muted }}>{label}</div>
-        <Visual visual={visual} />
-      </div>
-      <div className="min-w-0">
-        <div className="font-mono-tab overflow-hidden text-ellipsis whitespace-nowrap font-medium leading-none" style={{ fontSize: valueSize(value), letterSpacing: "-0.5px" }} title={value}>
-          {value}
+    <article className={`${f.folder}${highlight ? ` ${f.hl}` : ""}`} style={style} aria-label={label} data-metric={key}>
+      <div className={f.tab} aria-hidden />
+      <div className={f.back} aria-hidden />
+      <div className={`${f.sheet} ${f.s1}`} aria-hidden />
+      <div className={`${f.sheet} ${f.s2}`} aria-hidden />
+      <div className={f.front}>
+        {highlight && (
+          <div className={f.hlMark} aria-hidden>
+            <WaxSeal size={120} tone="flat" />
+          </div>
+        )}
+        <div className={f.top}>
+          <span className={f.icon}>
+            <Icon name={ICONS[key]} />
+          </span>
+          {delta && <DeltaChip delta={delta} />}
         </div>
-        {sub && (
-          <div className="mt-1 truncate text-[11.5px]" style={{ color: muted }} title={sub}>
-            {sub}
+        <div>
+          <div className={f.label}>{label}</div>
+          <div className={f.valueRow}>
+            <span className={f.value} title={value}>{value}</span>
+            {sub && (
+              <span className={f.valueSub} title={sub}>
+                {sub}
+              </span>
+            )}
           </div>
-        )}
-        {delta && (
-          <div className="mt-2.5 flex min-w-0 items-center gap-1.5">
-            <DeltaChip delta={delta} inverted={highlight} />
-            {/* Spelled out where the card is wide enough; screen readers always get it. */}
-            <span aria-hidden className="hidden truncate text-[12px] sm:inline lg:hidden xl:inline" style={{ color: muted }}>
-              vs last 30 days
+        </div>
+        <div className={f.foot}>
+          <Reps reps={reps} />
+          {foot && (
+            <span className={f.sub} title={foot}>
+              {foot}
             </span>
-            <span className="sr-only">vs last 30 days</span>
-          </div>
-        )}
+          )}
+        </div>
       </div>
-    </div>
+    </article>
   );
 }

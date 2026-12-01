@@ -2,6 +2,9 @@
 
 import Link from "next/link";
 import { useInDesktopApp } from "@/lib/native-shell";
+import { Icon } from "./icons";
+import d from "./dashboard.module.css";
+import ui from "./ui.module.css";
 
 // The buttons at the top right of the Dashboard. In the desktop app a call
 // is recorded right there, so Start a call goes straight to recording, with
@@ -16,38 +19,43 @@ export default function StartCallButtons({ phone }: { phone: boolean }) {
 
   if (phone) {
     return (
-      <div className="flex w-full gap-2.5 sm:w-auto">
-        <Link href="/record" className="btn record-button flex-1 justify-center gap-2 sm:flex-none">
-          <span aria-hidden className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: "#fff" }} />
-          Record a meeting
-        </Link>
-        <Link href="/deals/new" className="btn btn-secondary flex-1 justify-center sm:flex-none">
-          Upload
-        </Link>
+      <div className={d.actions}>
+        <div>
+          <Link href="/record" className={`${ui.btn} record-button`}>
+            <span aria-hidden className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: "#fff" }} />
+            Record a meeting
+          </Link>
+          <Link href="/deals/new" className={`${ui.btn} ${ui.btnGhost}`}>
+            <Icon name="upload" size={17} />
+            Upload
+          </Link>
+        </div>
       </div>
     );
   }
 
   return (
-    <>
+    <div className={d.actions}>
       {desktop !== false && (
-        <div className="desktop-app-only flex w-full gap-2.5 sm:w-auto">
-          <Link href="/deals/new?mode=local" className="btn btn-primary flex-1 justify-center sm:flex-none">
-            <span aria-hidden className="record-dot inline-block h-2.5 w-2.5 rounded-full" />
-            Start a call
-          </Link>
-          <Link href="/deals/new" className="btn btn-secondary flex-1 justify-center sm:flex-none">
+        <div className="desktop-app-only">
+          <Link href="/deals/new" className={`${ui.btn} ${ui.btnGhost}`}>
+            <Icon name="upload" size={17} />
             Upload
+          </Link>
+          <Link href="/deals/new?mode=local" className={`${ui.btn} ${ui.btnPrimary}`}>
+            <Icon name="mic" size={17} />
+            Start a call
           </Link>
         </div>
       )}
       {desktop !== true && (
-        <div className="browser-only flex w-full sm:w-auto">
-          <Link href="/deals/new" className="btn btn-primary flex-1 justify-center sm:flex-none">
+        <div className="browser-only">
+          <Link href="/deals/new" className={`${ui.btn} ${ui.btnPrimary}`}>
+            <Icon name="upload" size={17} />
             Upload or paste a call
           </Link>
         </div>
       )}
-    </>
+    </div>
   );
 }

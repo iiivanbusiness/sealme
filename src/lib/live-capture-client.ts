@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { discardLocalCapture } from "@/app/(app)/deals/new/actions";
-import { discardLiveCall, liveCallState, type LiveCallState } from "@/app/(app)/deals/new/live-actions";
+import { discardLiveCall, type LiveCallState } from "@/app/(app)/deals/new/live-actions";
 import { captureErrorText } from "@/lib/capture-error";
 
 // What the recording bar (main window) and the floating panel share for a
@@ -189,6 +189,18 @@ export async function discardCapture(session: CaptureSession): Promise<CaptureAc
   return {};
 }
 
+// One check of what SealMe has of a call on a lead: GET
+// /api/live-call/<id>, never a server action (those queue one at a time, so
+// a poll would hold up the rep's own clicks). null when the call isn't there
+// or this rep can't see it (404); any other failure throws, and the caller
+// keeps what it had until the next check.
+export async function fetchLiveCallState(phoneCallId: string, signal?: AbortSignal): Promise<LiveCallState | null> {
+  const res = await fetch(`/api/live-call/${encodeURIComponent(phoneCallId)}`, { cache: "no-store", signal });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Couldn't check the call (${res.status})`);
+  return (await res.json()) as LiveCallState;
+}
+
 // What SealMe has of a call on a lead while it records, checked about every
 // 15 seconds (paused while the window is hidden), and right away after
 // `bump` changes (a document was just made).
@@ -197,14 +209,20 @@ export function useLiveCallState(phoneCallId: string | null | undefined, bump = 
   const [state, setState] = useState<{ id: string; live: LiveCallState | null } | null>(null);
   useEffect(() => {
     if (!phoneCallId) return;
-    let cancelled = false;
-    const load = () =>
-      liveCallState(phoneCallId)
+    // The check in flight: a newer one, or leaving, aborts it, so an answer
+    // that arrives late never replaces a newer one.
+    let inFlight: AbortController | null = null;
+    const load = () => {
+      inFlight?.abort();
+      const controller = new AbortController();
+      inFlight = controller;
+      fetchLiveCallState(phoneCallId, controller.signal)
         .then((next) => {
-          if (!cancelled) setState({ id: phoneCallId, live: next });
+          if (!controller.signal.aborted) setState({ id: phoneCallId, live: next });
         })
         // A missed check just waits for the next one.
         .catch(() => {});
+    };
     load();
     let interval: ReturnType<typeof setInterval> | null = null;
     const start = () => {
@@ -224,7 +242,7 @@ export function useLiveCallState(phoneCallId: string | null | undefined, bump = 
     if (!document.hidden) start();
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
-      cancelled = true;
+      inFlight?.abort();
       stop();
       document.removeEventListener("visibilitychange", onVisibility);
     };

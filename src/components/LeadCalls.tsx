@@ -355,7 +355,9 @@ function CallRow({
       const el = row.current;
       if (!el) return;
       const top = el.getBoundingClientRect().top;
-      if (top < 0 || top > window.innerHeight - 120) el.scrollIntoView({ block: "start" });
+      // The sticky top bar covers the first scroll-padding-top pixels.
+      const pad = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+      if (top < pad || top > window.innerHeight - 120) el.scrollIntoView({ block: "start" });
     });
     return () => cancelAnimationFrame(id);
   }, [target]);

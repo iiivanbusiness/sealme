@@ -168,6 +168,37 @@ export async function setTaskStatus(taskId: string, status: "open" | "done" | "s
   revalidatePath("/today");
 }
 
+// The most to-dos one "Mark done" takes (the Dashboard lists at most 50).
+const TASKS_DONE_MAX = 100;
+
+// "Mark done" on several of the Dashboard's to-dos at once. The same rule as
+// setTaskStatus, per to-do: the assignee, or a manager, in this workspace.
+// Ones the viewer may not touch, or that aren't open any more (done on
+// another tab meanwhile), are left alone; done says how many changed.
+export async function setTasksDone(taskIds: string[]): Promise<{ done: number }> {
+  const workspace = await requireProspecting();
+  const access = await leadAccess();
+  if (!Array.isArray(taskIds)) throw new Error("Pick the to-dos to mark done");
+  const ids = [...new Set(taskIds.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 64))];
+  if (ids.length > TASKS_DONE_MAX) throw new Error(`Mark up to ${TASKS_DONE_MAX} to-dos done at a time`);
+  if (ids.length === 0) return { done: 0 };
+
+  // One statement, so only the ones it actually moved come back: two tabs
+  // marking the same to-do can't both send task.completed for it.
+  const changed = await prisma.task.updateManyAndReturn({
+    where: { id: { in: ids }, workspaceId: workspace.id, status: "open", ...(access.canAssign ? {} : { assigneeId: access.userId }) },
+    data: { status: "done", completedAt: new Date() },
+    select: { id: true, leadId: true },
+  });
+  if (changed.length === 0) return { done: 0 };
+
+  await dispatchTasksCompleted(workspace.id, changed.map((t) => t.id), { userId: access.userId });
+  for (const leadId of new Set(changed.flatMap((t) => (t.leadId ? [t.leadId] : [])))) revalidatePath(`/leads/${leadId}`);
+  revalidatePath("/dashboard");
+  revalidatePath("/today");
+  return { done: changed.length };
+}
+
 // "Hand out work" on the Dashboard: the next leads nobody is working on
 // (no owner, no open task, not converted or lost), oldest first, become
 // cold calls for one rep on one day, and the rep becomes their owner.

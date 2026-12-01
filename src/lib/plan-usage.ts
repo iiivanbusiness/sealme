@@ -54,7 +54,9 @@ function minutesSql(table: "pc" | "c", withDuration: boolean): Prisma.Sql {
 // Only a call with a transcript: one another dialer logged through the API
 // with just its outcome (logCallOutcome, "no answer, 28 s") is saved as
 // written up, but SealMe heard and wrote up nothing, so it uses no minutes.
-const PHONE_CALL_MINUTES = minutesSql("pc", true);
+// Exported for the Dashboard's chart (minutes per day): use it with the
+// table aliased pc, under the same status and transcript conditions.
+export const PHONE_CALL_MINUTES = minutesSql("pc", true);
 
 // Recordings on a deal (Call rows), in the month they started. Most are a
 // copy: each proposal and contract made from a phone call gets that call's

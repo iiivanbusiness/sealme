@@ -3,9 +3,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 vi.mock("next/font/google", () => {
   const font = () => ({ variable: "font" });
-  return { Geist: font, Inter: font, Baloo_2: font };
+  return { Geist: font, Geist_Mono: font, Inter: font, Baloo_2: font, Caveat: font };
 });
 
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import RootLayout from "./layout";
 
 const html = renderToStaticMarkup(RootLayout({ children: null } as LayoutProps<"/">));
@@ -56,5 +58,51 @@ describe("root layout's theme script", () => {
 
   it("still marks the app when storage is blocked", () => {
     expect(run({ window: { __TAURI_INTERNALS__: {} }, storageThrows: true })).toEqual({ "data-desktop": "" });
+  });
+});
+
+describe("root layout's status-bar backdrop", () => {
+  const globals = readFileSync(path.join(__dirname, "globals.css"), "utf8");
+  const backdrop = html.match(/<div class="([^"]*status-bar-backdrop[^"]*)"/)?.[1] ?? "";
+
+  // Login, sign and proposal pages draw on .sm-theme alone; a violet strip
+  // over a black sign-in page in the dark theme gave it away.
+  it("takes the plain theme, so pages outside the app keep their own colors", () => {
+    expect(backdrop.split(" ").sort()).toEqual(["sm-theme", "status-bar-backdrop"]);
+    expect(html).not.toContain("sm-app");
+  });
+
+  it("turns violet only while the app frame is on the page", () => {
+    expect(globals).toMatch(/html:has\(\[data-shell-root\]\) \.status-bar-backdrop \{ background: #f4f2fa; \}/);
+    expect(globals).toMatch(/:root\[data-theme="dark"\]:has\(\[data-shell-root\]\) \.status-bar-backdrop \{ background: #0d0a17; \}/);
+  });
+});
+
+describe("the app frame's top chrome offset", () => {
+  const globals = readFileSync(path.join(__dirname, "globals.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  // Every declaration block whose selector is exactly this one (inside a
+  // media query or not).
+  const rules = (selector: string) =>
+    [...globals.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].trim() === selector).map((m) => m[2]).join("\n");
+
+  // The bar is sticky, so anchors and scrollIntoView land under it unless
+  // the document's scroll padding leaves room for it.
+  it("pads the document's scroll by the bar while the frame is on the page", () => {
+    const frame = rules("html:has([data-shell-root])");
+    expect(frame).toContain("--shell-bar: 73px;");
+    expect(frame).toContain("--shell-top: var(--shell-bar);");
+    expect(frame).toContain("scroll-padding-top: var(--shell-top);");
+    expect(frame).toContain("--shell-bar: 59px;");
+  });
+
+  it("counts the clock in the iPhone app, where the phone header sits below it", () => {
+    expect(rules("html[data-mobile-app]:has([data-shell-root])")).toContain("--shell-top: calc(var(--shell-bar) + env(safe-area-inset-top));");
+  });
+
+  // Sign-in and client pages have no bar. Not .sm-app either: the
+  // backdrop used to carry it, so the frame's own root attribute is what
+  // marks a page in the app.
+  it("never pads pages without the frame", () => {
+    expect(globals).not.toMatch(/(^|\n)\s*(html|:root)\s*\{[^}]*scroll-padding-top/);
   });
 });

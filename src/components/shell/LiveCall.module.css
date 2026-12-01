@@ -1,0 +1,550 @@
+/* The Recording pill (top bar and phone header) and its popover, from the
+   approved violet prototype ("Recording now" in sealme.css). Colors come
+   from the violet tokens on .sm-theme.sm-app, which are redefined for dark
+   mode in globals.css, so both themes follow without overrides here. */
+
+.wrap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+/* ---------- Pills ---------- */
+.pill,
+.mini {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 99px;
+  background: var(--surface-1);
+  border: 1px solid var(--hairline);
+  color: var(--ink);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: box-shadow 0.2s, border-color 0.2s, transform 0.15s;
+}
+.pill {
+  gap: 10px;
+  height: 42px;
+  padding: 0 14px 0 13px;
+  box-shadow: var(--shadow-1);
+  font-size: 13px;
+}
+.mini {
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+.pill:hover,
+.pill[aria-expanded="true"] {
+  border-color: var(--violet-soft-2);
+  box-shadow: var(--shadow-2);
+}
+.mini:hover,
+.mini[aria-expanded="true"] {
+  border-color: var(--violet-soft-2);
+  box-shadow: var(--shadow-1);
+}
+.pill:active {
+  transform: scale(0.98);
+}
+.mini:active {
+  transform: scale(0.96);
+}
+
+.recDot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--rec);
+  flex: none;
+  animation: recPulse 1.6s infinite;
+}
+.mini .recDot {
+  width: 8px;
+  height: 8px;
+}
+.label {
+  font-weight: 600;
+  color: var(--rec-ink);
+}
+.who {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-muted);
+}
+.eq {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 16px;
+}
+.eq i {
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--violet);
+  transform-origin: center;
+  animation: eq 1s ease-in-out infinite;
+}
+.eq i:nth-child(2) {
+  animation-delay: -0.25s;
+}
+.eq i:nth-child(3) {
+  animation-delay: -0.55s;
+}
+.eq i:nth-child(4) {
+  animation-delay: -0.1s;
+}
+.eq i:nth-child(5) {
+  animation-delay: -0.75s;
+}
+.time {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.mini .time {
+  font-size: 12px;
+}
+
+/* The top bar has room for the company only on wide windows, and for the
+   word Recording from 900px (the prototype's main-column breakpoints). */
+@media (max-width: 1279px) {
+  .who {
+    display: none;
+  }
+}
+@media (max-width: 899px) {
+  .label {
+    display: none;
+  }
+}
+
+/* ---------- Popover ---------- */
+.pop {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 10px);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 350px;
+  max-height: calc(100dvh - 96px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px;
+  border-radius: 18px;
+  background: var(--surface-1);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-2);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.45;
+  text-align: left;
+  white-space: normal;
+  cursor: auto;
+  transform-origin: top right;
+  animation: pop 0.2s ease-out;
+}
+/* On a phone-width window: full width under the header (placed by the
+   pill when it opens; these are the fallbacks until then). */
+.popMobile {
+  top: var(--pop-offset, calc(100% + 12px));
+  right: var(--pop-right, -8px);
+  width: var(--pop-width, min(350px, calc(100vw - 24px)));
+  max-height: calc(100dvh - var(--pop-top, 72px) - var(--shell-bottom, 0px) - 12px);
+  border-radius: 16px;
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+.title {
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.sub {
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.lines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+.line {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.line b {
+  margin-right: 4px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.typing::after {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 14px;
+  margin-left: 2px;
+  vertical-align: -2px;
+  background: var(--violet);
+  animation: blink 1s steps(2) infinite;
+}
+.listening {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--ink-muted);
+}
+
+.draft {
+  min-width: 0;
+}
+.draftHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+.draftHead span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.draftHead b {
+  flex: none;
+  font-weight: 600;
+  color: var(--ink);
+}
+.progress {
+  height: 6px;
+  margin-top: 6px;
+  border-radius: 99px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.progress span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--grad);
+  transition: width 0.6s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.missing {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chip {
+  max-width: 100%;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.chip b {
+  font-weight: 600;
+  color: var(--ink);
+}
+.chipNew {
+  background: var(--violet-soft);
+  color: var(--violet-ink);
+  box-shadow: 0 0 0 1px var(--violet-soft-2) inset;
+  animation: flash 2.4s ease-out infinite;
+}
+.chipNew b {
+  color: var(--violet-ink);
+}
+
+/* ---------- Actions ---------- */
+/* Equal buttons side by side, one under the other when they don't fit. */
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.row > * {
+  flex: 1 1 0;
+  min-width: max-content;
+}
+.btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 11px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 0.2s, box-shadow 0.2s, background 0.2s, border-color 0.2s, color 0.2s;
+}
+.btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.primary {
+  overflow: hidden;
+  background: var(--grad);
+  color: #fff;
+  box-shadow: 0 10px 22px -10px rgba(91, 59, 232, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+.primary::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -60%;
+  width: 40%;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+  transform: skewX(-20deg);
+  transition: left 0.7s;
+}
+.primary:hover {
+  color: #fff;
+  transform: translateY(-1px);
+  box-shadow: 0 14px 26px -10px rgba(91, 59, 232, 0.95), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+.primary:hover::after {
+  left: 130%;
+}
+.primary:active {
+  transform: translateY(0) scale(0.98);
+}
+.ghost {
+  background: var(--surface-1);
+  color: var(--ink);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-1);
+}
+.ghost:hover:not(:disabled) {
+  border-color: var(--violet-soft-2);
+}
+.ghost:active:not(:disabled),
+.soft:active:not(:disabled),
+.danger:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.soft {
+  background: var(--violet-soft);
+  color: var(--violet-ink);
+}
+.soft:hover:not(:disabled) {
+  background: var(--violet-soft-2);
+}
+.danger {
+  background: var(--rec);
+  color: #fff;
+  box-shadow: 0 8px 18px -10px rgba(217, 58, 64, 0.8);
+}
+.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--rec) 88%, #000);
+}
+
+.end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline-soft);
+}
+.stop {
+  flex: 1 1 auto;
+}
+.stopIcon {
+  width: 10px;
+  height: 10px;
+  border-radius: 2.5px;
+  background: var(--rec);
+  flex: none;
+}
+.discard {
+  flex: none;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 11px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  cursor: pointer;
+  transition: background 0.2s, color 0.2s;
+}
+.discard:hover:not(:disabled) {
+  color: var(--rec-ink);
+  background: color-mix(in srgb, var(--rec) 10%, transparent);
+}
+.discard:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  animation: pop 0.18s ease-out;
+}
+.confirmTitle {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.confirmText {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--ink-muted);
+}
+.error {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--rec-ink);
+}
+
+.pill:focus-visible,
+.mini:focus-visible,
+.btn:focus-visible,
+.discard:focus-visible {
+  outline: 2px solid var(--violet);
+  outline-offset: 2px;
+}
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---------- Motion ---------- */
+@keyframes recPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(217, 58, 64, 0.55);
+  }
+  70% {
+    box-shadow: 0 0 0 7px rgba(217, 58, 64, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(217, 58, 64, 0);
+  }
+}
+@keyframes eq {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes blink {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes flash {
+  0%,
+  100% {
+    box-shadow: 0 0 0 1px var(--violet-soft-2) inset;
+  }
+  50% {
+    box-shadow: 0 0 0 1px var(--violet) inset, 0 0 0 4px var(--violet-soft);
+  }
+}
+
+/* Still, for anyone who asked for less motion: a steady dot, bars at rest
+   heights, a steady caret and no pop. */
+@media (prefers-reduced-motion: reduce) {
+  .recDot,
+  .eq i,
+  .typing::after,
+  .chipNew,
+  .pop,
+  .confirm {
+    animation: none;
+  }
+  .eq i {
+    transform: scaleY(0.6);
+  }
+  .eq i:nth-child(2),
+  .eq i:nth-child(4) {
+    transform: scaleY(0.9);
+  }
+  .eq i:nth-child(3) {
+    transform: scaleY(0.45);
+  }
+  .pill,
+  .mini,
+  .btn,
+  .discard,
+  .progress span,
+  .primary::after {
+    transition: none;
+  }
+  .pill:active,
+  .mini:active,
+  .btn:active,
+  .primary:hover {
+    transform: none;
+  }
+}

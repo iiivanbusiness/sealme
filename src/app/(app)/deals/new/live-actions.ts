@@ -12,6 +12,7 @@ import { startLiveDeal, refreshLiveDeals } from "@/lib/live-call";
 import { refreshLeadPipeline, wentOutWhere } from "@/lib/lead-pipeline";
 import { reportError } from "@/lib/error-report";
 import type { DealKind } from "@/lib/call-deal";
+import { loadLiveCallState, type LiveCallState } from "@/lib/live-call-state";
 
 // Start a call in the desktop app, live: the call goes on a lead as it
 // starts (it shows on the lead as "Recording now"), and the desktop app gets
@@ -89,54 +90,18 @@ async function visibleCall(phoneCallId: string) {
   });
 }
 
-export type LiveDoc = { kind: DealKind; dealId: string; template: string | null; filled: number; total: number; missing: string[]; reading: boolean };
-export type LiveCallState = {
-  status: string;
-  leadId: string | null;
-  leadName: string | null;
-  startedAt: string;
-  heard: string; // the last few lines said, for "it's hearing us"
-  words: number;
-  docs: LiveDoc[];
-  canMake: Record<DealKind, boolean>;
-};
+// What a live call shows while it records. The read lives in
+// src/lib/live-call-state.ts, shared with GET /api/live-call/[phoneCallId],
+// which is what the Recording pill, the floating panel and the "A call is
+// still recording" card poll (a GET, so the poll never queues ahead of the
+// rep's own actions). The types stay importable from here.
+export type { LiveCallState, LiveDoc, LiveField } from "@/lib/live-call-state";
 
-// What the recording panel shows while the call runs: who it's on, what's
-// been heard lately, and each proposal or contract with how many of its
-// terms are in and which are still missing, so the rep can ask before the
-// call ends.
+// The same read as a server action, for a caller that already runs one.
 export async function liveCallState(phoneCallId: string): Promise<LiveCallState | null> {
-  const call = await visibleCall(phoneCallId);
-  if (!call) return null;
-  const [deals, kinds] = await Promise.all([
-    prisma.deal.findMany({
-      where: { phoneCallId: call.id, trashedAt: null },
-      select: { id: true, kind: true, status: true, template: { select: { name: true } }, fields: { where: { fieldKey: { not: "clientEmail" } }, select: { label: true, status: true }, orderBy: { orderIndex: "asc" } } },
-      orderBy: { createdAt: "asc" },
-    }),
-    prisma.contractTemplate.groupBy({ by: ["kind"], where: { workspaceId: call.workspaceId }, _count: true }),
-  ]);
-  const transcript = (call.transcript ?? "").trim();
-  const docs: LiveDoc[] = deals.map((d) => ({
-    kind: d.kind === "proposal" ? "proposal" : "contract",
-    dealId: d.id,
-    template: d.template?.name ?? null,
-    filled: d.fields.filter((f) => f.status !== "missing").length,
-    total: d.fields.length,
-    missing: d.fields.filter((f) => f.status === "missing").map((f) => f.label),
-    reading: d.status === "processing",
-  }));
-  const has = (kind: DealKind) => kinds.some((t) => (kind === "proposal" ? t.kind === "proposal" : t.kind !== "proposal"));
-  return {
-    status: call.status,
-    leadId: call.leadId,
-    leadName: call.lead && call.lead.name !== NEW_LEAD_NAME ? call.lead.name : null,
-    startedAt: call.startedAt.toISOString(),
-    heard: transcript.split("\n").slice(-3).join("\n").slice(-400),
-    words: transcript ? transcript.split(/\s+/).length : 0,
-    docs,
-    canMake: { proposal: has("proposal") && !docs.some((d) => d.kind === "proposal"), contract: has("contract") && !docs.some((d) => d.kind === "contract") },
-  };
+  if (typeof phoneCallId !== "string" || !phoneCallId) return null;
+  const [workspace, access] = await Promise.all([requireProspecting(), leadAccess()]);
+  return loadLiveCallState(phoneCallId, { workspaceId: workspace.id, leadWhere: access.where });
 }
 
 // Create proposal / Create contract on the recording panel: made from

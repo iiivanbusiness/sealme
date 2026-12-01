@@ -536,7 +536,7 @@ export default function ReviewPanel({
                   className="flex flex-none items-center justify-center rounded-full text-[10px] font-bold"
                   style={
                     row.kind === "done"
-                      ? { width: 18, height: 18, background: row.failed ? "#c0392b" : "var(--accent-blue)", color: "#fff" }
+                      ? { width: 18, height: 18, background: row.failed ? "#c0392b" : "var(--primary)", color: "#fff" }
                       : row.kind === "active"
                         ? { width: 10, height: 10, marginTop: 4, border: "2px solid var(--accent-blue)", background: "var(--surface-1)" }
                         : { width: 8, height: 8, marginTop: 5, border: "1.5px solid var(--hairline)", background: "transparent" }
@@ -708,7 +708,9 @@ export default function ReviewPanel({
             style={{
               width: 30,
               height: 30,
-              background: justSent ? "var(--success)" : "var(--accent-blue)",
+              // Solid fills the white icons read on in both themes: the dark
+              // theme's accent and green are light, and white faded on them.
+              background: justSent ? "#15803d" : "var(--primary)",
               opacity: isSending || !sendToId ? 0.6 : 1,
               transition: "background 0.2s ease-out",
             }}

@@ -42,21 +42,25 @@ export function faqCategoriesFor(prospecting: boolean, { inApp = false }: { inAp
 // deals") without needing any account data. This is app structure, not
 // account content, so it stays fine under the no-account-access rule.
 export function appNavigationText({ inApp = false }: { inApp?: boolean } = {}): string {
-  const sidebar = navGroupsFor({ admin: false })
-    .map((g) => `${g.label ? `${g.label}: ` : ""}${g.items.map((item) => `${item.label} (${item.href})`).join(", ")}`)
-    .join("; ");
+  const sections = navGroupsFor({ admin: false, manager: true, members: 2 })
+    .flatMap((g) => g.items)
+    .filter((item) => item.href !== "/settings" && item.href !== "/feedback")
+    .map((item) => `${item.label} (${item.href})`)
+    .join(", ");
   return (
-    `Left sidebar, top to bottom, in sections: ${sidebar}. Workspace is folded until you open it. On a phone, the bottom bar has the main screens and the menu button opens the rest.\n\n` +
+    `The icon strip on the far left has the sections: ${sections} (Team only for managers, once the workspace has two or more people). Below them: + to start or upload a call, notifications, Feedback, Settings and Sign out. ` +
+    "Next to the strip, the dark menu shows the pages of the section you're in, a search for leads, contracts and pages (Cmd+K or Ctrl+K), and your recent leads by company; managers also see this month's call minutes there. The << button folds the menu away and >> brings it back. " +
+    "On a phone, the bottom bar has the main screens and More opens the same menu.\n\n" +
     "Dashboard: the button to start or upload a call at the top right, four numbers for the last 30 days (calls, proposals sent, contracts signed, value signed), calls a day, this month's calendar and your next steps. See all on Next steps opens the whole list (/today): what needs you, your Reminders (the to-do list) and what's waiting on an answer.\n\n" +
     "Calendar (/calendar): your Google Calendar meetings and ones you add by hand, each with Start call, which opens with the person filled in. Nothing records a meeting on its own: you start the recording in the desktop app, or upload or paste the call afterwards.\n\n" +
     "Start a call (/deals/new): who the call is with, what SealMe makes (notes always; tick Proposal or Contract for those too), then upload the recording or paste the transcript. " +
     "Recording on this computer? Record it in the desktop app from the same page. Every call lands on the client's lead.\n\n" +
     "Leads: every person or company you talk to, with Active, Clients, Inactive and All tabs, search and filters. Import a list (paste, CSV or Excel), + Add lead and Trash are in the ... menu at the top. " +
     "Open a lead to see each call with its notes, proposal and contract, and how to reach them. A new call goes on a lead from Start a call. A lead becomes a client when a contract is signed.\n\n" +
-    "Team (under Workspace, managers only, once the workspace has two or more people): each rep's tasks, calls and results, and moving tasks between reps.\n\n" +
-    "Analytics (under Workspace, on the computer): calls, proposals sent and viewed, contracts sent and signed, the value signed and the days from the first call to the signature, for the last 30 days, 90 days or 12 months, as your own numbers, or the whole team's with each person's for anyone who can see every deal.\n\n" +
-    "Templates: Templates in the sidebar, where you create, upload and edit the templates proposals and contracts are made from.\n\n" +
-    "Everything below lives on the Settings page (Settings in the sidebar), as separate sections you scroll through:\n" +
+    "Team (managers only, once the workspace has two or more people): each rep's tasks, calls and results, and moving tasks between reps.\n\n" +
+    "Analytics (on the computer): calls, proposals sent and viewed, contracts sent and signed, the value signed and the days from the first call to the signature, for the last 30 days, 90 days or 12 months, as your own numbers, or the whole team's with each person's for anyone who can see every deal.\n\n" +
+    "Templates: Templates in the icon strip, where you create, upload and edit the templates proposals and contracts are made from.\n\n" +
+    "Everything below lives on the Settings page (Settings near the bottom of the icon strip), as separate sections you scroll through:\n" +
     "- Workspace name and logo\n" +
     (inApp
       ? "- Plan (for people who manage the workspace): this month's call minutes\n"
@@ -111,7 +115,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       {
         question: "How do I see how my team is doing?",
         answer:
-          "Managers can switch Reminders on Next steps (See all on the Dashboard) to Team: one line per rep with their to-dos done today and who's behind. The Team page, under Workspace in the sidebar, has more detail and lets you move tasks from one rep to another.",
+          "Managers can switch Reminders on Next steps (See all on the Dashboard) to Team: one line per rep with their to-dos done today and who's behind. The Team page, in the icon strip, has more detail and lets you move tasks from one rep to another.",
       },
       {
         question: "When does a lead become a client?",

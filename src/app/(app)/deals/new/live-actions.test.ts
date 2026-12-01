@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { prisma, visibility, leadForCall } = vi.hoisted(() => ({
   prisma: {
-    contractTemplate: { findFirst: vi.fn() },
+    contractTemplate: { findFirst: vi.fn(), groupBy: vi.fn() },
     phoneCall: { create: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() },
     localCaptureToken: { create: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
     lead: { update: vi.fn(), deleteMany: vi.fn() },
@@ -31,7 +31,7 @@ vi.mock("@/lib/live-call", () => ({ startLiveDeal: vi.fn(), refreshLiveDeals: vi
 vi.mock("@/lib/lead-pipeline", () => ({ refreshLeadPipeline: vi.fn(), wentOutWhere: { sentAt: "went out" } }));
 vi.mock("@/lib/error-report", () => ({ reportError: vi.fn() }));
 
-import { discardLiveCall, startLiveCall } from "./live-actions";
+import { discardLiveCall, liveCallState, startLiveCall } from "./live-actions";
 
 const form = (fields: Record<string, string>) => {
   const data = new FormData();
@@ -116,5 +116,78 @@ describe("Discarding a live call", () => {
     prisma.phoneCall.updateMany.mockResolvedValue({ count: 0 });
     await discardLiveCall("pc1", "tok");
     expect(prisma.deal.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("What the Recording popover shows of a live call", () => {
+  const field = (fieldKey: string, label: string, value: string | null, status = value ? "extracted" : "missing") => ({ fieldKey, label, value, status });
+
+  beforeEach(() => {
+    prisma.phoneCall.findFirst.mockResolvedValue({
+      id: "pc1",
+      workspaceId: "w1",
+      status: "recording",
+      startedAt: new Date("2026-11-30T10:00:00Z"),
+      transcript: "Client: Hi there\nYou: Hello\nClient: Net 45 works",
+      leadId: "l1",
+      extracted: null,
+      lead: { name: "Priya Shah", company: "  Northwind Labs " },
+    });
+    prisma.contractTemplate.groupBy.mockResolvedValue([{ kind: "proposal", _count: 1 }, { kind: "contract", _count: 2 }]);
+  });
+
+  it("names the lead's company and keeps every field it had before", async () => {
+    prisma.deal.findMany.mockResolvedValue([]);
+    const state = await liveCallState("pc1");
+    expect(state).toMatchObject({ status: "recording", leadId: "l1", leadName: "Priya Shah", leadCompany: "Northwind Labs", heard: "Client: Hi there\nYou: Hello\nClient: Net 45 works", words: 9, docs: [], filledFields: [], canMake: { proposal: true, contract: true } });
+    // Still only calls on leads this rep can see.
+    expect(prisma.phoneCall.findFirst.mock.calls[0][0].where).toEqual({ id: "pc1", workspaceId: "w1", lead: visibility.where });
+  });
+
+  it("has no company for a lead without one", async () => {
+    prisma.phoneCall.findFirst.mockResolvedValue({ id: "pc1", workspaceId: "w1", status: "recording", startedAt: new Date(), transcript: null, leadId: "l1", extracted: null, lead: { name: "New lead from a call", company: null } });
+    prisma.deal.findMany.mockResolvedValue([]);
+    expect(await liveCallState("pc1")).toMatchObject({ leadName: null, leadCompany: null, words: 0 });
+  });
+
+  it("chips: up to four filled terms of the newest document, in its order, without who the call is with", async () => {
+    prisma.deal.findMany.mockResolvedValue([
+      { id: "d-old", kind: "proposal", status: "draft", template: { name: "Proposal" }, fields: [field("clientName", "Client", "Priya Shah"), field("fee", "Fee", "$4,000")] },
+      {
+        id: "d-new",
+        kind: "contract",
+        status: "draft",
+        template: { name: "Order form" },
+        fields: [
+          field("clientName", "Client", "Priya Shah"),
+          field("payment", "Payment", "Net 45"),
+          field("seats", "Seats", null),
+          field("start", "Start", "  Jan   5 "),
+          field("term", "Term", "12 months", "confirmed"),
+          field("scope", "Scope", "Onboarding, training and a quarterly review of every team's account setup"),
+          field("notes", "Notes", "Fifth filled term"),
+        ],
+      },
+    ]);
+    const state = await liveCallState("pc1");
+    expect(state?.filledFields).toEqual([
+      { label: "Payment", value: "Net 45" },
+      { label: "Start", value: "Jan 5" },
+      { label: "Term", value: "12 months" },
+      { label: "Scope", value: "Onboarding, training and a quarterly re\u2026" },
+    ]);
+    expect(state?.filledFields[3].value.length).toBeLessThanOrEqual(40);
+    expect(state?.docs.map((d) => [d.dealId, d.template, d.filled, d.total, d.missing])).toEqual([
+      ["d-old", "Proposal", 2, 2, []],
+      ["d-new", "Order form", 6, 7, ["Seats"]],
+    ]);
+    expect(state?.canMake).toEqual({ proposal: false, contract: false });
+    expect(prisma.deal.findMany.mock.calls[0][0].select.fields.select).toMatchObject({ label: true, status: true, value: true });
+  });
+
+  it("returns nothing for a call this rep can't see", async () => {
+    prisma.phoneCall.findFirst.mockResolvedValue(null);
+    expect(await liveCallState("pc1")).toBeNull();
+    expect(prisma.deal.findMany).not.toHaveBeenCalled();
   });
 });

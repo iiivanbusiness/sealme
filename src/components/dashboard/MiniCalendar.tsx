@@ -5,16 +5,18 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition, type KeyboardEvent, type MouseEvent } from "react";
 import type { CalendarItem, CalendarMonth } from "@/lib/dashboard-overview";
 import StartCallLink from "@/components/StartCallLink";
+import { Icon } from "./icons";
+import k from "./calendar.module.css";
+import ui from "./ui.module.css";
 
 // Weeks start on Sunday (US), like the grid the server sends.
-const WEEKDAY_LETTERS = ["S", "M", "T", "W", "T", "F", "S"];
+const WEEKDAY_SHORT = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 // How many of a day's meetings show under the grid before "+N more", which
 // opens the rest right here: the Calendar has no sales calls and no past
 // days, and the iPhone app has no Calendar at all.
 const SHOWN = 2;
-const ICON_BUTTON = { padding: 0, width: 28, height: 28, justifyContent: "center" } as const;
 
 const plural = (v: number, one: string, many: string) => `${v.toLocaleString("en-US")} ${v === 1 ? one : many}`;
 // Months as YYYY-MM, moved and named without a time zone.
@@ -33,19 +35,6 @@ function dayName(day: string, index: number, short = false): string {
   return short ? `${weekday.slice(0, 3)}, ${month.slice(0, 3)} ${Number(day.slice(8, 10))}` : `${weekday}, ${month} ${Number(day.slice(8, 10))}`;
 }
 
-function VideoIcon() {
-  return (
-    <svg aria-hidden viewBox="0 0 16 16" width={14} height={14} fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
-      <rect x="1.75" y="4" width="8.5" height="8" rx="1.75" />
-      <path d="m10.25 7 4-2.25v6.5l-4-2.25" />
-    </svg>
-  );
-}
-
-function RecordIcon() {
-  return <span aria-hidden className="record-dot inline-block h-2 w-2 rounded-full" />;
-}
-
 // The part of a day's list that shows before "+N more": SHOWN in a row by
 // the clock, from the first one that hasn't ended (today, the meeting on
 // now and its Join stay in view), or from the start of a day that's over.
@@ -56,38 +45,51 @@ export function dayList(list: CalendarItem[], all: boolean): { shown: CalendarIt
   return { shown: list.slice(start, start + SHOWN), more: list.length - SHOWN };
 }
 
-// One meeting under the grid: when (or Now), what, who it's with, then Join
-// and Start call as small round buttons.
+// One meeting under the grid: when (or Now), what and who it's with, then
+// Join while it can still be joined and Start call until it's over; a
+// meeting that's over just says Done.
 function Item({ item }: { item: CalendarItem }) {
+  const cls = `${k.ev}${item.running ? ` ${k.isNow}` : item.over ? ` ${k.isOver}` : ""}`;
+  const who = item.who ?? item.title;
   return (
-    <div className="flex min-w-0 items-center gap-2 py-1.5" style={item.over ? { opacity: 0.6 } : undefined}>
-      <span
-        className={`font-mono-tab flex min-w-[46px] flex-none justify-center rounded-[8px] px-1.5 py-1 text-[11.5px] font-medium${item.running ? " chip-success" : ""}`}
-        style={item.running ? undefined : { background: "var(--surface-2)" }}
-      >
-        {item.running ? "Now" : (item.time ?? "Anytime")}
-      </span>
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-[13px] font-medium leading-snug" title={item.title}>{item.title}</div>
+    <div className={cls}>
+      <span className={k.evTime}>{item.running ? "Now" : (item.time ?? "Anytime")}</span>
+      <span className={k.evBody}>
+        <span className={k.evTitle} title={item.title}>{item.title}</span>
         {item.who &&
           (item.leadHref ? (
-            <Link href={item.leadHref} className="block truncate text-[12px] leading-snug" style={{ color: "var(--ink-muted)" }} title={item.who}>
+            <Link href={item.leadHref} className={k.evWho} title={item.who}>
               {item.who}
             </Link>
           ) : (
-            <div className="truncate text-[12px] leading-snug" style={{ color: "var(--ink-muted)" }} title={item.who}>{item.who}</div>
+            <span className={k.evWho} title={item.who}>{item.who}</span>
           ))}
-      </div>
-      <div className="flex flex-none items-center gap-1">
-        {item.meetingUrl && !item.over && (
-          <a href={item.meetingUrl} target="_blank" rel="noopener noreferrer" className="btn btn-secondary" style={ICON_BUTTON} aria-label={`Join ${item.title}`} title="Join">
-            <VideoIcon />
-          </a>
-        )}
-        <StartCallLink {...item.startCall} className="btn btn-secondary" style={ICON_BUTTON} label={`Start call with ${item.who ?? item.title}`}>
-          <RecordIcon />
-        </StartCallLink>
-      </div>
+      </span>
+      {item.over ? (
+        <span className={k.done}>
+          <Icon name="check" size={14} stroke={2} />
+          Done
+        </span>
+      ) : (
+        <span className={k.evActs}>
+          {item.meetingUrl && (
+            <a
+              href={item.meetingUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`${ui.btn} ${ui.btnXs} ${item.running ? ui.btnPrimary : ui.btnSoft}`}
+              aria-label={`Join ${item.title}`}
+              title="Join"
+            >
+              Join
+            </a>
+          )}
+          <StartCallLink {...item.startCall} className={`${ui.btn} ${ui.btnXs} ${ui.btnSoft}`} label={`Start call with ${who}`}>
+            <span aria-hidden className={k.rec} />
+            <span className={k.callWord}>Start call</span>
+          </StartCallLink>
+        </span>
+      )}
     </div>
   );
 }
@@ -122,12 +124,20 @@ export default function MiniCalendar({ calendar: sent, loadMonth }: { calendar: 
   const index = Math.max(0, days.findIndex((d) => d.day === selected));
   const list = items[selected] ?? [];
   const { shown, more } = dayList(list, current.all);
+  const thisMonth = today.slice(0, 7);
+  const showing = wanted ?? calendar.month;
+  const prevRef = useRef<HTMLAnchorElement>(null);
 
-  function go(e: MouseEvent<HTMLAnchorElement>, step: number) {
+  // step: a month back or on from the one showing (or the one asked
+  // for), or "today" for this month.
+  function go(e: MouseEvent<HTMLAnchorElement>, step: number | "today") {
     // A new tab or window (Cmd-click and the like) opens the page as usual.
     if (!loadMonth || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
-    const month = shiftMonth(wantedRef.current ?? calendar.month, step);
+    const month = step === "today" ? thisMonth : shiftMonth(wantedRef.current ?? calendar.month, step);
+    // Today goes away once this month shows: the arrow beside it keeps focus.
+    if (step === "today") prevRef.current?.focus();
+    if (month === (wantedRef.current ?? calendar.month)) return;
     wantedRef.current = month;
     setWanted(month);
     if (!asking.current) ask(loadMonth, month, sent);
@@ -182,104 +192,88 @@ export default function MiniCalendar({ calendar: sent, loadMonth }: { calendar: 
   }
 
   return (
-    <section className="glass-card glass-card-solid flex min-w-0 flex-col p-4 sm:p-5 xl:p-4" aria-labelledby="mini-calendar-title">
-      <div className="flex items-center justify-between gap-2">
-        <h2 id="mini-calendar-title" className="truncate text-[15px] font-medium" aria-live="polite">{wanted ? monthLabel(wanted) : calendar.label}</h2>
-        <div className="flex flex-none items-center gap-1">
-          <Link href={calendar.prevHref} scroll={false} onClick={(e) => go(e, -1)} className="row-hover flex h-7 w-7 items-center justify-center rounded-full" style={{ color: "var(--ink)" }} aria-label="Previous month">
-            <svg aria-hidden viewBox="0 0 16 16" width={14} height={14} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
-              <path d="M10 3.5 5.5 8l4.5 4.5" />
-            </svg>
+    <section className={`${ui.card} ${k.card}`} id="calendar" aria-labelledby="mini-calendar-title">
+      <div className={ui.cardHead}>
+        <h2 id="mini-calendar-title" className={`${ui.cardTitle} ${k.title}`} aria-live="polite">
+          {wanted ? monthLabel(wanted) : calendar.label}
+        </h2>
+        <div className={k.nav}>
+          {showing !== thisMonth && (
+            <Link href={`/dashboard?cal=${thisMonth}`} scroll={false} onClick={(e) => go(e, "today")} className={k.today}>
+              Today
+            </Link>
+          )}
+          <Link ref={prevRef} href={calendar.prevHref} scroll={false} onClick={(e) => go(e, -1)} className={`${ui.iconBtn} ${k.navBtn}`} aria-label="Previous month">
+            <Icon name="chevLeft" size={17} stroke={1.8} />
           </Link>
-          <Link href={calendar.nextHref} scroll={false} onClick={(e) => go(e, 1)} className="row-hover flex h-7 w-7 items-center justify-center rounded-full" style={{ color: "var(--ink)" }} aria-label="Next month">
-            <svg aria-hidden viewBox="0 0 16 16" width={14} height={14} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
-              <path d="M6 3.5 10.5 8 6 12.5" />
-            </svg>
+          <Link href={calendar.nextHref} scroll={false} onClick={(e) => go(e, 1)} className={`${ui.iconBtn} ${k.navBtn}`} aria-label="Next month">
+            <Icon name="chevRight" size={17} stroke={1.8} />
           </Link>
         </div>
       </div>
 
-      <div className="mt-2 grid grid-cols-7 text-center text-[11px] font-medium" style={{ color: "var(--ink-muted)" }} aria-hidden>
-        {WEEKDAY_LETTERS.map((d, i) => (
-          <div key={i} className="py-1">{d}</div>
+      <div className={k.dow} aria-hidden>
+        {WEEKDAY_SHORT.map((d) => (
+          <span key={d}>{d}</span>
         ))}
       </div>
       <div
-        className="grid grid-cols-7 transition-opacity"
+        className={`${k.days}${loading ? ` ${k.busy}` : ""}`}
         role="group"
         aria-label={`${calendar.label}. Use the arrow keys to pick a day.`}
         aria-busy={loading || undefined}
-        style={loading ? { opacity: 0.5 } : undefined}
         onKeyDown={onKey}
       >
         {days.map((d, i) => {
           const isSelected = d.day === selected;
-          const ring = isSelected ? (d.isToday ? "0 0 0 2px var(--surface-1), 0 0 0 3.5px var(--ink)" : "inset 0 0 0 1.5px var(--ink)") : undefined;
+          const cls = `${k.day}${d.inMonth ? "" : ` ${k.out}`}${d.isToday ? ` ${k.isToday}` : ""}${isSelected ? ` ${k.sel}` : ""}`;
           return (
-            <div key={d.day} className="flex justify-center">
-              <button
-                ref={(el) => {
-                  cells.current[i] = el;
-                }}
-                type="button"
-                tabIndex={isSelected ? 0 : -1}
-                onClick={() => setSelected(d.day)}
-                aria-pressed={isSelected}
-                aria-current={d.isToday ? "date" : undefined}
-                aria-label={`${dayName(d.day, i)}${d.count ? `, ${plural(d.count, "meeting", "meetings")}` : ""}`}
-                className={`font-mono-tab relative flex h-8 w-8 items-center justify-center rounded-full text-[12.5px] xl:h-7 xl:w-7 2xl:h-8 2xl:w-8${d.isToday ? "" : " row-hover"}`}
-                style={{
-                  background: d.isToday ? "var(--primary)" : undefined,
-                  color: d.isToday ? "var(--on-primary)" : d.inMonth ? "var(--ink)" : "var(--ink-muted)",
-                  opacity: !d.inMonth && !d.isToday ? 0.55 : undefined,
-                  fontWeight: d.isToday || isSelected ? 600 : 400,
-                  boxShadow: ring,
-                }}
-              >
-                {d.date}
-                {d.count > 0 && (
-                  <span aria-hidden className="absolute bottom-[3px] left-1/2 h-[3.5px] w-[3.5px] -translate-x-1/2 rounded-full" style={{ background: d.isToday ? "var(--on-primary)" : "var(--ink)" }} />
-                )}
-              </button>
-            </div>
+            <button
+              key={d.day}
+              ref={(el) => {
+                cells.current[i] = el;
+              }}
+              type="button"
+              className={cls}
+              tabIndex={isSelected ? 0 : -1}
+              onClick={() => setSelected(d.day)}
+              aria-pressed={isSelected}
+              aria-current={d.isToday ? "date" : undefined}
+              aria-label={`${dayName(d.day, i)}, ${d.count ? plural(d.count, "meeting", "meetings") : "no meetings"}`}
+            >
+              <span>{d.date}</span>
+              {d.count > 0 && <i aria-hidden className={`${k.dots} ${d.count >= 3 ? k.dots3 : d.count === 2 ? k.dots2 : k.dots1}`} />}
+            </button>
           );
         })}
       </div>
 
       {/* Tall enough for SHOWN meetings and the "+N more" line, so picking a
           day never changes the card's height (or the row's). */}
-      <div className="mt-2 flex min-h-[136px] flex-col border-t pt-2.5 transition-opacity" style={{ borderColor: "var(--hairline-soft)", opacity: loading ? 0.5 : undefined }}>
-        <div className="flex items-center justify-between gap-2 text-[12px]">
-          <span className="truncate font-medium" style={{ color: "var(--ink-muted)" }}>{selected === today ? "Today" : dayName(selected, index, true)}</span>
-          {/* The Calendar is computer-only (phone-app.ts): the iPhone app has no link to it. */}
-          <Link href="/calendar" className="not-on-phone-app flex-none font-medium" style={{ color: "var(--accent-blue)" }}>
-            Calendar
-          </Link>
+      <div className={`${k.list}${loading ? ` ${k.busy}` : ""}`}>
+        <div className={k.listHead}>
+          <b>{selected === today ? "Today" : dayName(selected, index, true)}</b>
+          {list.length > 0 && <span>{plural(list.length, "meeting", "meetings")}</span>}
         </div>
         {shown.length === 0 ? (
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 py-2 text-[13px]" style={{ color: "var(--ink-muted)" }}>
-            No meetings
-            <Link href="/calendar/new" className="not-on-phone-app font-medium" style={{ color: "var(--accent-blue)" }}>
+          <div className={k.empty}>
+            No meetings.{" "}
+            {/* The Calendar is computer-only (phone-app.ts): the iPhone app has no link to it. */}
+            <Link href="/calendar/new" className="not-on-phone-app">
               Add a meeting
             </Link>
           </div>
         ) : (
-          <div className="mt-1 flex flex-col">
+          <>
             {shown.map((item) => (
               <Item key={item.key} item={item} />
             ))}
             {list.length > SHOWN && (
-              <button
-                type="button"
-                onClick={() => setPick({ ...current, all: !current.all })}
-                aria-expanded={current.all}
-                className="self-start pt-1 text-[12px] font-medium"
-                style={{ color: "var(--accent-blue)" }}
-              >
+              <button type="button" onClick={() => setPick({ ...current, all: !current.all })} aria-expanded={current.all} className={k.more}>
                 {current.all ? "Show less" : `+${more.toLocaleString("en-US")} more`}
               </button>
             )}
-          </div>
+          </>
         )}
       </div>
     </section>

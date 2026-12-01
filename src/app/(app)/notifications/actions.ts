@@ -4,52 +4,18 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
 import { auth } from "@/lib/auth";
 import { scheduleWebhookRetries } from "@/lib/webhooks";
-import { isPhoneApp } from "@/lib/phone-app-server";
+import { loadViewerNotifications, type NotificationItem as Item, type UnreadNotifications } from "@/lib/notifications-data";
 
-export type NotificationItem = {
-  id: string;
-  type: string;
-  title: string;
-  body: string;
-  linkUrl: string | null;
-  readAt: string | null;
-  createdAt: string;
-};
+export type NotificationItem = Item;
 
-// Called both from AppShell (server component, initial render) and from
-// NotificationBell's client-side poll — same function either way, this
-// file's "use server" makes it network-callable from the client bundle
-// without a separate API route.
-export async function getUnreadNotifications(): Promise<{ unreadCount: number; items: NotificationItem[] }> {
-  // Open tabs poll this, so it doubles as the clock for webhook retries.
+// The shell's first paint (AppShell, a server component) reads this. The
+// bell's poll uses GET /api/notifications instead, which reads the same
+// loader: server actions run one at a time per client, so a poll here
+// would hold up whatever the rep just clicked.
+export async function getUnreadNotifications(): Promise<UnreadNotifications> {
+  // Like the poll, a clock for webhook retries (the cron runs once a day).
   scheduleWebhookRetries();
-  const session = await auth();
-  const email = session?.user?.email;
-  if (!email) return { unreadCount: 0, items: [] };
-  const user = await prisma.user.findUnique({ where: { email }, select: { id: true } });
-  if (!user) return { unreadCount: 0, items: [] };
-
-  // The iPhone app has no contracts, so no contract or review news either.
-  const mine = (await isPhoneApp())
-    ? { userId: user.id, NOT: [{ type: { startsWith: "contract." } }, { type: { startsWith: "review." } }] }
-    : { userId: user.id };
-  const [unreadCount, rows] = await Promise.all([
-    prisma.notification.count({ where: { ...mine, readAt: null } }),
-    prisma.notification.findMany({ where: mine, orderBy: { createdAt: "desc" }, take: 10 }),
-  ]);
-
-  return {
-    unreadCount,
-    items: rows.map((n) => ({
-      id: n.id,
-      type: n.type,
-      title: n.title,
-      body: n.body,
-      linkUrl: n.linkUrl,
-      readAt: n.readAt ? n.readAt.toISOString() : null,
-      createdAt: n.createdAt.toISOString(),
-    })),
-  };
+  return (await loadViewerNotifications()) ?? { unreadCount: 0, items: [] };
 }
 
 // Scoped to `userId: currentUser.id` so a viewer can only ever mark their

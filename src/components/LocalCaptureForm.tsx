@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { startLiveCall } from "@/app/(app)/deals/new/live-actions";
@@ -14,6 +14,7 @@ import {
   useCaptureSession,
   stopCapture,
   discardCapture,
+  showCaptureOnPage,
   useLiveCallState,
   type CaptureSession,
 } from "@/lib/live-capture-client";
@@ -56,6 +57,14 @@ export default function LocalCaptureForm({
   // still-recording view, until it has moved on to the lead.
   const showOpen = open !== null && !busy;
   const live = useLiveCallState(showOpen ? open.phoneCallId : null);
+  // This card shows the open call with its own Stop & finish and Discard,
+  // so the Recording pill in the top bar steps aside (and stops its own
+  // check of the same call) while it's on screen, as on the call's page.
+  const shownId = showOpen && isTauri === true ? (open.phoneCallId ?? open.dealId) : null;
+  useEffect(() => {
+    if (!shownId) return;
+    return showCaptureOnPage(shownId);
+  }, [shownId]);
   // A call that ended or started somewhere else (the bar at the top, the
   // floating panel): a half-open "Discard this recording?" or an old error
   // was about the call before.
@@ -171,7 +180,10 @@ export default function LocalCaptureForm({
             <span className="text-[12.5px] font-medium" style={{ color: "var(--ink)" }}>
               Discard this recording?
             </span>
-            <button type="button" disabled={ending !== null} onClick={handleDiscard} className="btn btn-sm" style={{ background: "var(--warn)", color: "var(--on-primary, #fff)" }}>
+            {/* Text in the card's own color: white on the dark amber of the
+                light theme, dark on the light amber of the dark theme (white
+                there was about 1.9:1). */}
+            <button type="button" disabled={ending !== null} onClick={handleDiscard} className="btn btn-sm" style={{ background: "var(--warn)", color: "var(--surface-1)" }}>
               {ending === "discard" ? "Discarding…" : "Yes, discard"}
             </button>
             <button type="button" disabled={ending !== null} onClick={() => setConfirmingDiscard(false)} className="btn btn-secondary btn-sm">

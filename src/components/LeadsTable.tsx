@@ -216,7 +216,7 @@ export default function LeadsTable({
           one line doesn't fit (a 375px phone), the buttons go on a second
           line under the count instead of running off the screen. */}
       {canAssign && selected.size > 0 && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-24 z-30 flex justify-start pl-4 pr-[84px] md:bottom-6 md:justify-center md:px-4">
+        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--shell-bottom,0px)+16px)] z-30 flex justify-start pl-4 pr-[84px] md:bottom-6 md:justify-center md:px-4">
           <div
             className="pointer-events-auto flex max-w-full flex-wrap items-center gap-x-3 gap-y-0.5 rounded-[26px] border py-1.5 pl-5 pr-1.5"
             style={{ background: "var(--surface-1)", borderColor: "var(--hairline)", boxShadow: "0 10px 34px rgba(0, 0, 0, 0.18)" }}
